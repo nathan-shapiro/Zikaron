@@ -129,6 +129,13 @@ def _claude_paths(project: Path) -> dict[str, Path]:
     }
 
 
+def _planner_rule(project: Path) -> str:
+    """The one `Bash(...)` rule an install's `permissions.allow` holds."""
+    settings = json.loads(_claude_paths(project)["settings"].read_text(encoding="utf-8"))
+    (rule,) = [entry for entry in settings["permissions"]["allow"] if entry.startswith("Bash(")]
+    return str(rule)
+
+
 @pytest.fixture(scope="module")
 def golden() -> dict[str, object]:
     """Kiro's artefacts as they stand, captured by running the code that produces them.
@@ -423,10 +430,34 @@ class TestACleanClaudeCodeInstall:
             MCP_SERVER_NAME,
             CONSOLIDATOR_AGENT_NAME,
         ]
-        assert sorted(document["permissions"]["allow"]) == [
-            f"mcp__{MCP_SERVER_NAME}",
-            f"mcp__{CONSOLIDATOR_AGENT_NAME}",
-        ]
+        assert sorted(document["permissions"]["allow"]) == sorted(
+            [
+                f"mcp__{MCP_SERVER_NAME}",
+                f"mcp__{CONSOLIDATOR_AGENT_NAME}",
+                _planner_rule(project),
+            ]
+        )
+
+    def test_the_planners_rule_names_the_command_the_orchestrator_runs(
+        self, tmp_path: Path
+    ) -> None:
+        """The orchestrator's prompt has it take `.mcp.json`'s `zikaron-mcp` and call the
+        `zikaron` beside it, so a rule for any other path leaves the planner to auto mode's
+        classifier, which refused `--apply` once."""
+        project = _project(tmp_path, dotdirs=(".claude",))
+        assert main(["--project", str(project)]) == 0
+        servers = json.loads(_claude_paths(project)["mcp"].read_text(encoding="utf-8"))
+        planner = Path(servers["mcpServers"][MCP_SERVER_NAME]["command"]).with_name("zikaron")
+        assert _planner_rule(project) == f"Bash({planner} code-knowledge plan *)"
+
+    def test_no_trust_tools_withholds_the_planners_rule_and_says_so(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        project = _project(tmp_path, dotdirs=(".claude",))
+        assert main(["--project", str(project), "--no-trust-tools"]) == 0
+        document = json.loads(_claude_paths(project)["settings"].read_text(encoding="utf-8"))
+        assert not any(rule.startswith("Bash(") for rule in document["permissions"]["allow"])
+        assert "code-knowledge plan *)` was **not** added" in capsys.readouterr().out
 
     def test_no_trust_tools_withholds_both_keys_for_your_own_tools(self, tmp_path: Path) -> None:
         project = _project(tmp_path, dotdirs=(".claude",))

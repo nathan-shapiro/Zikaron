@@ -51,6 +51,7 @@ from zikaron.install.entries import (
     TOOL_SELECTOR,
     claude_hooks_value,
     claude_mcp_servers_value,
+    claude_planner_allow_rule,
     claude_tool_vocabulary,
     consolidator_agent_config,
     consolidator_agent_markdown,
@@ -586,7 +587,7 @@ class ClaudeCodeTarget(HarnessTarget):
         if plan.trust_tools:
             previewed[_ENABLED_SERVERS_KEY] = sorted(_ZIKARON_SERVERS)
         previewed[_PERMISSIONS_KEY] = _merged_permissions(
-            {}, trust_tools=plan.trust_tools, path=self._settings(plan.project)
+            {}, plan=plan, path=self._settings(plan.project)
         )[0]
         settings = json.dumps(previewed, indent=_JSON_INDENT)
         mcp = json.dumps(
@@ -756,15 +757,13 @@ def _merge_approvals(
             f"`{_ENABLED_SERVERS_KEY}` was **not** written (--no-trust-tools), so you will be "
             "asked to approve both Zikaron servers before any Zikaron tool loads."
         )
-    merged[_PERMISSIONS_KEY], allow_notes = _merged_permissions(
-        document, trust_tools=plan.trust_tools, path=path
-    )
+    merged[_PERMISSIONS_KEY], allow_notes = _merged_permissions(document, plan=plan, path=path)
     notes.extend(allow_notes)
     return notes
 
 
 def _merged_permissions(
-    document: dict[str, object], *, trust_tools: bool, path: Path
+    document: dict[str, object], *, plan: Plan, path: Path
 ) -> tuple[dict[str, object], list[str]]:
     """`permissions` with Zikaron's tools pre-approved, and whatever else was there left alone.
 
@@ -773,7 +772,9 @@ def _merged_permissions(
     the moment the consolidator needs it. `--no-trust-tools` is a statement about *your* writes,
     not about whether consolidation can run at all.
 
-    The primary server follows `--no-trust-tools`, which reproduces kiro's asymmetry exactly.
+    The primary server follows `--no-trust-tools`, which reproduces kiro's asymmetry exactly, and so
+    does the planner's rule (`entries.claude_planner_allow_rule`), whose `--apply` writes documents
+    into the project.
 
     **Server-level wildcards rather than one entry per tool name**, matching the consolidator's
     frontmatter grant for the same reason: there is no second list to drift from
@@ -798,14 +799,15 @@ def _merged_permissions(
     _refuse_unmergeable_shape(allowed, list, path=path, key=f"{_PERMISSIONS_KEY}.{_ALLOW_KEY}")
     listed: list[object] = list(allowed) if isinstance(allowed, list) else []
 
+    planner_rule = claude_planner_allow_rule(plan.commands)
     wanted = {f"mcp__{CONSOLIDATOR_AGENT_NAME}"}
-    if trust_tools:
-        wanted.add(f"mcp__{MCP_SERVER_NAME}")
+    if plan.trust_tools:
+        wanted |= {f"mcp__{MCP_SERVER_NAME}", planner_rule}
     present = _strings_in(allowed)
     permissions[_ALLOW_KEY] = [*listed, *sorted(wanted - present)]
 
     notes: list[str] = []
-    if not trust_tools and f"mcp__{MCP_SERVER_NAME}" not in present:
+    if not plan.trust_tools and f"mcp__{MCP_SERVER_NAME}" not in present:
         # Absence-conditioned for the same reason as the note above: nothing here removes a grant a
         # previous default install added, so saying it was withheld would be false on a re-run.
         notes.append(
@@ -813,6 +815,12 @@ def _merged_permissions(
             "(--no-trust-tools), so every Zikaron tool call asks your approval. The consolidator's "
             "own server is allowed regardless: a subagent has nobody to answer a prompt, so an "
             "unapproved tool there fails at the moment consolidation needs it."
+        )
+    if not plan.trust_tools and planner_rule not in present:
+        notes.append(
+            f"`{planner_rule}` was **not** added to `permissions.allow` (--no-trust-tools), so "
+            "the code orchestrator's planner calls are put to you, or under auto mode to its "
+            "classifier, which may refuse them."
         )
     return permissions, notes
 

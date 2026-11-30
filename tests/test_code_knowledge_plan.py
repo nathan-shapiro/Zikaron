@@ -5,6 +5,7 @@ every removal, move and work item that follows from it, is reached here through 
 everything the planner judges; `test_code_knowledge_command.py` covers the walk, git and the disk.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 
 import pytest
@@ -34,6 +35,9 @@ from zikaron.core.code_knowledge.plan import (
 from zikaron.core.knowledge.source_hash import Hashed, SourceState
 
 LAYOUT = Layout(documents="code-knowledge", module="mod")
+
+#: The check in Claude Code 2.1.326's `Write` tool, as the binary states it.
+CLAUDE_CODE_REFUSED_NAME = re.compile(r"^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$", re.IGNORECASE)
 
 A = "mod/a.scala"
 B = "mod/b.scala"
@@ -303,6 +307,48 @@ class TestMoves:
         misplaced = "code-knowledge/mod/elsewhere/a.scala.md"
         result = plan(survey({A: HASH_A}, {misplaced: document(A, HASH_A)}))
         assert result.moves == (Move(origin=misplaced, target=doc_path(A), source=A),)
+        assert result.work == ()
+
+
+class TestNamesClaudeCodeRefusesASubagent:
+    """A subagent's `Write` of a Markdown file named `report…`, `summary…`, `findings…` or
+    `analysis…` is refused by Claude Code (`research/planner-allow-rule.md`), so such a source's
+    document takes one more leading underscore than the source."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("mod/probe/report.py", "code-knowledge/mod/probe/_report.py.md"),
+            ("mod/Summary.rs", "code-knowledge/mod/_Summary.rs.md"),
+            ("mod/FINDINGS.md", "code-knowledge/mod/_FINDINGS.md.md"),
+            ("mod/analysis_tools.py", "code-knowledge/mod/_analysis_tools.py.md"),
+            ("mod/reporting.py", "code-knowledge/mod/_reporting.py.md"),
+            ("mod/_report.py", "code-knowledge/mod/__report.py.md"),
+            ("mod/__init__.py", "code-knowledge/mod/__init__.py.md"),
+            ("mod/my_report.py", "code-knowledge/mod/my_report.py.md"),
+            ("mod/report/x.py", "code-knowledge/mod/report/x.py.md"),
+        ],
+    )
+    def test_the_document_of_a_refused_name_is_escaped_and_no_other(
+        self, source: str, expected: str
+    ) -> None:
+        assert doc_path(source) == expected
+        assert LAYOUT.source_for(expected) == source
+        assert not CLAUDE_CODE_REFUSED_NAME.match(expected.rpartition("/")[2])
+
+    def test_a_source_and_its_underscored_twin_keep_a_document_each(self) -> None:
+        sources = {"mod/report.py": HASH_A, "mod/_report.py": HASH_B}
+        assert {item.document for item in plan(survey(sources)).work} == {
+            "code-knowledge/mod/_report.py.md",
+            "code-knowledge/mod/__report.py.md",
+        }
+
+    def test_a_document_at_the_unescaped_name_is_moved_to_the_escaped_one(self) -> None:
+        source = "mod/report.py"
+        unescaped = "code-knowledge/mod/report.py.md"
+        result = plan(survey({source: HASH_A}, {unescaped: document(source, HASH_A)}))
+        assert LAYOUT.source_for(unescaped) is None
+        assert result.moves == (Move(origin=unescaped, target=doc_path(source), source=source),)
         assert result.work == ()
 
 

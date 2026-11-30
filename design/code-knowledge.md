@@ -172,8 +172,19 @@ name (§5.2).
 
 **Each source's document is `<documents>/<source path>.md`**, the source path relative to the root —
 `code-knowledge/sugar-leiba/SugarLeiba/src/main/scala/shapiro/Foo.scala.md` for
-`sugar-leiba/SugarLeiba/src/main/scala/shapiro/Foo.scala`. **The module's README is
-`<documents>/<module>/README.md`.** A source whose document path would be the README's — a source
+`sugar-leiba/SugarLeiba/src/main/scala/shapiro/Foo.scala` — **except a source whose name, leading
+underscores aside, begins `report`, `summary`, `findings` or `analysis`, in any case, whose
+document's name takes one more leading underscore than the source's**: `probe/_report.py.md` for
+`probe/report.py`, and `__report.py.md` for a `_report.py` beside it, so the two keep a document
+each. Claude Code refuses a subagent's `Write` of a Markdown file named so (2.1.326), in the
+tool's input validation where no permission rule reaches (`research/planner-allow-rule.md`); a
+name it comes to refuse that this list does not escape surfaces as a source reported by name after
+three attempts (§5.2). So the unescaped
+name could never be written by a documenter there; the escape holds under kiro too, so a corpus's
+names do not depend on the harness that wrote it. The planner maps a document's location back to
+its source only where the mapping returns that location (`core/code_knowledge/layout.py`), so a
+document at an unescaped name is an orphan, moved by §3.4's rule to the escaped one. **The module's
+README is `<documents>/<module>/README.md`.** A source whose document path would be the README's — a source
 named `README` with no extension at the module's top — is reported as `unplaceable` and has no
 document.
 
@@ -194,7 +205,9 @@ own id is printed, at whatever width the repository uses. A source that answers 
 **Every `.md` file under `<documents>/<module>/` other than the README is read** — except under a
 directory the corpus walk prunes (§3.2), where a document could not be indexed and is neither read
 nor reported — and judged against the source its own location derives: its path under
-`<documents>` with `.md` removed. The first row that applies decides:
+`<documents>` with `.md` removed and §3.2's leading underscore undone, where that mapping gives the
+location back, so a document at a name §3.2 escapes derives no source and is an orphan. The first
+row that applies decides:
 
 | class | when | under `--apply` |
 |---|---|---|
@@ -689,18 +702,27 @@ line, without the knowledge base's name, which is why the report opens with a li
 (step 3). The planner's command and a documenter's write go through the session's permission mode,
 and a background subagent's prompts surface in the session that invoked it, naming the agent
 asking (`research/claude-code-background-subagents.md` §Q1); a subagent's prompts surface there
-two layers down too, as the operator has seen in earlier use. The install pre-approves Zikaron's
-servers and no shell command, so an interactive session is asked to approve the orchestrator's
-shell commands — the one it finds the project root with, then the planner's when it first runs,
-and at later batches unless the user allows it for the session — and each document a documenter
-writes, unless the user allows edits for the session. The first of those follows from a headless
-run's refusal of it (`research/m40-toy-run.md` §18), not from an interactive run, since every
-interactive measurement ran under auto mode. Under auto mode, the interactive default since
-2.1.283, none is put to the user: the classifier decides the commands, and an edit inside the
-project is approved outright (§Q1 there) — and the playground run, under auto mode, put no prompt
-to the operator at all. The memory and knowledge verbs are already allowed by the install's
-`mcp__zikaron` grant, unless the install was made with `--no-trust-tools`, which withholds it from
-the orchestrator and the documenters too, so each of their Zikaron calls then asks in the session.
+two layers down too, as the operator has seen in earlier use. **The install pre-approves
+Zikaron's servers and one shell command, the planner's**: `permissions.allow` gains
+`Bash(<venv>/bin/zikaron code-knowledge plan *)`, naming the `zikaron` beside the `zikaron-mcp`
+the orchestrator takes the planner's path from (`install/entries.py::claude_planner_allow_rule`).
+So an interactive session is asked to approve the orchestrator's other shell command, the one it
+finds the project root with, and each document a documenter writes, unless the user allows edits
+for the session — which follows from a headless run's refusal of the first
+(`research/m40-toy-run.md` §18), not from an interactive run, since every interactive
+measurement ran under auto mode. Under auto mode, the interactive default since 2.1.283, neither
+is put to the user: the classifier decides the commands, and an edit inside the project is
+approved outright (§Q1 there). **The planner's rule is there because the classifier judges each
+call**: it let through every planner `--apply` it decided in this machine's transcripts until, in
+`~/Memory` on 2026-11-29, it refused one as destructive, and `--apply` removes and moves
+documents, which nothing in the command line tells it is all the planner's own. A narrow allow rule
+stands under auto mode and is applied to a subagent's calls (§Q1, §2a there), measured: with the
+rule, each planner call of the refused run's re-run was decided by the rule, the classifier never
+asked, where without one every planner call on this machine outside `bypassPermissions` that
+records what decided it was the classifier's (`research/planner-allow-rule.md`). The memory and knowledge verbs are already
+allowed by the install's `mcp__zikaron` grant. An install made with `--no-trust-tools` withholds
+that grant and the planner's rule, from the orchestrator and the documenters too, so each of their
+Zikaron calls then asks in the session, and the planner's goes to the user or the classifier.
 **One run at a time in a session, queued rather than held** (operator, 2026-10-21): a request that
 comes while a run is out is spawned when that run reports, since a second run would share the
 session's 20 subagents with the first, which holds 19 of them while a batch is out, and could
@@ -714,8 +736,10 @@ spawns need permission too, which `acceptEdits` does not give, so a headless run
 `research/m40-toy-run.md` §18's, and safe in a copy — or `--allowedTools` naming the planner command by the path the orchestrator runs
 it with, `Bash(<venv>/bin/zikaron code-knowledge plan:*)`, since the loop forbids it a `zikaron`
 on `PATH` and a rule naming a bare `zikaron` matches nothing it runs, then `Bash(pwd:*)`,
-`Bash(cat:*)`, `Agent`, `Skill`, the file tools and `mcp__zikaron`, the install's own allow rule,
-which a `-p` run in a folder never trusted interactively does not read (§Q2a there). The two shell rules
+`Bash(cat:*)`, `Agent`, `Skill`, the file tools and `mcp__zikaron` — the planner's rule, here in
+Claude Code's prefix spelling, which matches what the installed `plan *` matches, and
+`mcp__zikaron` being the install's own allow rules, which a `-p` run in a folder never trusted
+interactively does not read (§Q2a there). The two shell rules
 cover the call every measured run made first, `pwd -P && cat .mcp.json`, finding the root and the
 install's `zikaron-mcp` — the model's choice, since its prompt asks only that it open `.mcp.json`:
 a run allowed everything else wrote nothing, and with them a run given this list alone, no

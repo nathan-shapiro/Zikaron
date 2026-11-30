@@ -105,9 +105,9 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         "--no-trust-tools",
         dest="trust_tools",
         action="store_false",
-        help="do not pre-approve Zikaron's own tools, so every tool call asks permission. The "
-        "default trusts them: per-write prompts push against the write policy the whole store "
-        "depends on.",
+        help="do not pre-approve Zikaron's own tools or, under Claude Code, the code "
+        "orchestrator's planner command, so every tool call asks permission. The default trusts "
+        "them: per-write prompts push against the write policy the whole store depends on.",
     )
     parser.add_argument(
         "--force",
