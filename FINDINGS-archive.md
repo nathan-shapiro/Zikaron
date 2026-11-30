@@ -3250,6 +3250,10 @@ Plan:
 
 
 ## References
+- **The planner's allow rule and the escaped document name (2026-11-29)** —
+  `research/planner-allow-rule.md` (what decided each planner `--apply` call, re-derived by
+  `experiments/planner_permission_decisions.py`, and the `Write` check read from Claude Code
+  2.1.326), and the review trail, `reviews/planner-allow-rule-review.md`.
 - **M43, push for an agent given an instruction (2026-11-09)** — `research/teammate-hook-probe.md`
   (which hooks fire for an in-process and a tmux teammate and what their payloads carry, measured on
   Claude Code 2.1.311 with `experiments/teammate_hook_probe.py`), `research/teammate-hook-feedback.md`
@@ -7756,6 +7760,45 @@ amend the brief, make code changes and then have additional review rounds till a
 3. **Done**: gate green, no new line uncovered; the brief and build together APPROVED
    (`reviews/m42-paged-search-review.md`). **Next**: the PR (operator, 2026-11-01), amending
    `f9750c6`, carrying the hook's `sqlite3` guard and the `0.4.2` version.
+
+## M43 as built (moved out of FINDINGS 2026-11-23, once it landed through PR #39 as `43d34fc`)
+
+Moved byte-for-byte; "this file" inside it means `FINDINGS.md`. Released as `0.4.3`, tag `v0.4.3`
+on `43d34fc`; the worktree `~/Zikaron-m43` and its branch are removed.
+
+**In progress: M43, push for an agent given an instruction** — a subagent's or an agent-team
+teammate's first tool call after each instruction is pushed, never the consolidator's, documenter's
+or orchestrator's (`design/build-plan.md` §M43; `design/harness.md` §"Agent teams"). **Built in the
+worktree `~/Zikaron-m43`** (branch `m43-instruction-push`, its own `.venv`), the brief and build
+reviewed together to APPROVED (`reviews/m43-instruction-push-review.md`). Done-when 2's four live
+runs are done, their results in `research/teammate-hook-probe.md` §"M43 live run, in-process" and
+the three sections after it; the resumed subagent's prompt shape they found is served. Done-when 3
+is measured (`research/teammate-hook-probe.md` §"The gate's cost per tool call" and §"Processes
+per tool call and turn"). Lands through its pull request, as `0.4.3`. Owed:
+- **After the merge, re-install the four projects** that run this tree's `.venv`
+  (`python -m zikaron.install --project . --harness claude-code --components both` in each, §"Where
+  the stores are"): until then their subagents are told of a block nothing delivers.
+
+## The milestone recap FINDINGS carried until 2026-11-23 (moved verbatim)
+
+Each milestone it names has its own section above; "this file" inside it means `FINDINGS.md`.
+
+**M0–M43, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #39 as
+`43d34fc`. Each milestone's record is in `FINDINGS-archive.md` (M43's in §"M43 as built"), its
+brief in `design/build-plan.md`. M40 is code knowledge: the planner, documenter, orchestrator and
+skill (D39, `design/code-knowledge.md`), K14 links, the follow-ups M40-1 to M40-6, and the Warp
+evaluation — results in `research/m40-evaluation.md` §4–§6, written up for readers outside the
+project in `research/knowledge-index-issue-triage.md`. M41-1 put the kiro install on kiro's V3
+engine only: V3's profile shape, the session relay, and the install reporting the parent rules a
+spawned subagent needs (`design/harness.md`; `research/kiro-v3-probe.md`). M41-2 closed the
+`design/kiro-gaps.md` rows V3 can carry — the guards on kiro's shell tool, the orchestrator as a
+subagent the session waits for, one model per agent on both harnesses, per-agent effort, the
+write policy in the code-knowledge prompts, and the spill — and that file states what stays open.
+M40-6 scoped a documenter's test absences to the files it read and corrected the documented
+headless `--allowedTools` (`research/m40-toy-run.md` §18). M42 returns each knowledge base's first
+`knowledge_whole_results` results whole and the rest as named entries, with no further page: an
+`offset` was built, measured unused, and withdrawn (`design/knowledge-index.md` §8.3, K15;
+`research/paged-search-replay.md`).
 
 ## FINDINGS as it stood before the 2026-10-22 trim (moved verbatim)
 

@@ -160,8 +160,8 @@ def judge(survey: Survey, document: str) -> Verdict:
     if parsed is None or parsed.link is None:
         return Verdict(DocumentClass.FOREIGN, parsed)
     source = survey.layout.source_for(document)
-    hashed = survey.sources.get(source)
-    if hashed is None:
+    hashed = None if source is None else survey.sources.get(source)
+    if source is None or hashed is None:
         return Verdict(DocumentClass.ORPHANED, parsed)
     if isinstance(hashed, SourceState):
         return Verdict(DocumentClass.UNVERIFIED, parsed)

@@ -249,17 +249,28 @@ def test_the_installed_settings_name_this_harness_own_triggers(tmp_path: Path) -
         "this harness is the one that has a subagent trigger; if that ever stops being true, the "
         "write policy stops reaching subagents and this file is the wrong place to find out."
     )
+    search, instruction = CLAUDE_CODE.search_reminder, CLAUDE_CODE.instruction_push
+    assert search is not None
+    assert instruction is not None
     assert set(settings["hooks"]) == {
         CLAUDE_CODE.spawn_trigger,
         CLAUDE_CODE.prompt_trigger,
         subagent_trigger,
+        search.trigger,
+        instruction.tool_trigger,
+        instruction.stop_trigger,
+        instruction.idle_trigger,
     }
     assert set(settings["enabledMcpjsonServers"]) == {MCP_SERVER_NAME, CONSOLIDATOR_AGENT_NAME}, (
         "the load-time approval key lost a server. Nothing live can catch this — a headless run "
         "approves everything — so an install that stopped writing it would look fine everywhere "
         "except on a real user's first session, where the server silently never loads."
     )
+    planner = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"][
+        MCP_SERVER_NAME
+    ]["command"]
     assert set(settings["permissions"]["allow"]) == {
         f"mcp__{MCP_SERVER_NAME}",
         f"mcp__{CONSOLIDATOR_AGENT_NAME}",
-    }, "the per-call approval key lost a server; every write would prompt on a real machine"
+        f"Bash({Path(planner).with_name('zikaron')} code-knowledge plan *)",
+    }, "the per-call approval key lost a grant; every write, or the planner, would prompt"

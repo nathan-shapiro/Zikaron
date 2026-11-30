@@ -137,7 +137,9 @@ planner wrote it.
 
 A README item is the root and one JSON object instead, with four fields, every path in it relative
 to the root: `document`, the path to write; `front_matter`, its block; `documents`, the directory
-holding each documented file's document at `<documents>/<source>.md`; and `roles`, a file listing
+holding each documented file's document at `<documents>/<source>.md` — with one more leading `_`
+where the file's name, leading `_`s aside, begins with the word report, summary, findings or
+analysis, in any case; and `roles`, a file listing
 each documented file on a line of its own, its path then its role line. The README is covered at
 the end; until then this is about a file item.
 
@@ -283,7 +285,8 @@ role line, and a search finds the document; the planner takes that heading to me
 the README written again.
 
 The overview is written from `roles` and from a file's document, at
-`<root>/<documents>/<source>.md`, opened when its role line does not say how the file relates to
+`<root>/<documents>/<source>.md` with that leading `_` where it applies, opened when its role line
+does not say how the file relates to
 the rest; you do not open them all, and you open no source. **Take `roles` whole when it is short;
 when it is long, take samples spread across it**, never only its start: its lines are in path
 order, so samples from different places cover different directories. **Say how parts connect only
@@ -587,10 +590,11 @@ was given; a module already up to date costs one planner run.
 
 The orchestrator's shell commands and each documenter's write go through this session's permission
 mode, and their prompts surface here, naming the agent asking: an interactive session is asked to
-approve the command the orchestrator finds the project root with, then the planner's when it first
-runs — and at later batches unless the user allows it for the session — and each document a
-documenter writes, unless the user allows edits for the session; under auto mode none is put to
-the user, the classifier deciding the commands and an edit inside the project approved outright.
+approve the command the orchestrator finds the project root with — the planner's is allowed by
+the install's own rule, unless the install was made with `--no-trust-tools` — and each document a
+documenter writes, unless the user allows edits for
+the session; under auto mode neither is put to the user, the classifier deciding the command and an
+edit inside the project approved outright.
 A headless run is asked nothing and is refused:
 it needs `--permission-mode bypassPermissions`, or `--allowedTools` naming the planner command,
 `Bash(pwd:*)` and `Bash(cat:*)` — the orchestrator has found the project root with

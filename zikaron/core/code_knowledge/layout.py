@@ -5,11 +5,19 @@ and a search reports — so a document's location and its link can be compared a
 """
 
 import os
+import re
 from dataclasses import dataclass
 from typing import Final
 
 DOCUMENT_SUFFIX: Final = ".md"
 README_NAME: Final = "README.md"
+
+#: Claude Code refuses a subagent's `Write` of a Markdown file whose name begins with one of these
+#: words, in any case (`research/planner-allow-rule.md`), so the document of a source so named —
+#: leading underscores aside — takes one more leading underscore than the source has, which keeps
+#: `report.py` and `_report.py` in one directory from sharing a document.
+_REFUSED_NAME: Final = re.compile(r"_*(?:report|summary|findings|analysis)", re.IGNORECASE)
+_ESCAPE: Final = "_"
 
 
 def path_order(path: str) -> bytes:
@@ -57,12 +65,22 @@ class Layout:
 
     def document_for(self, source: str) -> str:
         """Where the document describing `source` lives."""
-        return f"{self.documents}/{source}{DOCUMENT_SUFFIX}"
+        directory, _, name = source.rpartition("/")
+        escape = _ESCAPE if _REFUSED_NAME.match(name) else ""
+        return f"{self.documents}/{_joined(directory, escape + name)}{DOCUMENT_SUFFIX}"
 
-    def source_for(self, document: str) -> str:
-        """The source a document's location derives: its path under the documents directory,
-        with the suffix removed. `document` is one of this module's, so it has both."""
-        return document[len(self.documents) + 1 : -len(DOCUMENT_SUFFIX)]
+    def source_for(self, document: str) -> str | None:
+        """The source whose document lives at `document`, or `None` where that location is no
+        source's — a `report.py.md` written before its name was escaped, say. `document` is one of
+        this module's, so it lies under the documents directory and has the suffix."""
+        relative = document[len(self.documents) + 1 : -len(DOCUMENT_SUFFIX)]
+        directory, _, name = relative.rpartition("/")
+        names = (name[len(_ESCAPE) :], name) if name.startswith(_ESCAPE) else (name,)
+        for candidate in names:
+            source = _joined(directory, candidate)
+            if self.document_for(source) == document:
+                return source
+        return None
 
     def holds_documents(self, source: str) -> bool:
         """Whether a root-relative path lies in the documents directory, which is never a source."""

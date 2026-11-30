@@ -56,44 +56,52 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 
 ## Current state — resume here
 
-**M0–M42, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #34 as
-`567b4dd`. Each milestone's record is in `FINDINGS-archive.md` (M42's in §"M42 as built"), its
-brief in `design/build-plan.md`. M40 is code knowledge: the planner, documenter, orchestrator and
-skill (D39, `design/code-knowledge.md`), K14 links, the follow-ups M40-1 to M40-6, and the Warp
-evaluation — results in `research/m40-evaluation.md` §4–§6, written up for readers outside the
-project in `research/knowledge-index-issue-triage.md`. M41-1 put the kiro install on kiro's V3
-engine only: V3's profile shape, the session relay, and the install reporting the parent rules a
-spawned subagent needs (`design/harness.md`; `research/kiro-v3-probe.md`). M41-2 closed the
-`design/kiro-gaps.md` rows V3 can carry — the guards on kiro's shell tool, the orchestrator as a
-subagent the session waits for, one model per agent on both harnesses, per-agent effort, the
-write policy in the code-knowledge prompts, and the spill — and that file states what stays open.
-M40-6 scoped a documenter's test absences to the files it read and corrected the documented
-headless `--allowedTools` (`research/m40-toy-run.md` §18). M42 returns each knowledge base's first
-`knowledge_whole_results` results whole and the rest as named entries, with no further page: an
-`offset` was built, measured unused, and withdrawn (`design/knowledge-index.md` §8.3, K15;
-`research/paged-search-replay.md`).
+**M0–M43, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #39 as
+`43d34fc`. Each milestone's record is in `FINDINGS-archive.md` — from M40 on, §"M<N> as built" —
+and its brief in `design/build-plan.md`; the Warp evaluation's results are in
+`research/m40-evaluation.md` §4–§6.
 
-**Release.** `0.4.2` is released (tag `v0.4.2` on `567b4dd`, 2026-11-01), a patch carrying M42.
-M43's commit sets `0.4.3`, a patch, for the operator to tag (operator, 2026-11-12); after the tag,
-the tree moves to `0.4.4.dev0`. A minor bump means a `meta.schema_version` bump and nothing else
-(D36, `design/distribution.md` §3).
+**Release.** `0.4.3` is released (tag `v0.4.3` on `43d34fc`, 2026-11-23), a patch carrying M43.
+The planner-allow commit sets `0.4.4`, a patch, for the operator to tag (operator, 2026-11-29);
+after the tag, the tree moves to `0.4.5.dev0`. A minor bump means a `meta.schema_version` bump and
+nothing else (D36, `design/distribution.md` §3).
+
+**Owed from M43, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic
+through `/feedback`. The four projects that run this `.venv` were re-installed for M43's hooks on
+2026-11-23; the installer writes into other projects, so an agent here asks before running it.
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
-2026-10-13), and chosen from §"Owed work". **Next: finish M43 (below); then the next milestone,
-chosen from there with the operator.**
+2026-10-13), and chosen from §"Owed work". **Next: the next milestone, chosen from there with the
+operator.**
 
-**In progress: M43, push for an agent given an instruction** — a subagent's or an agent-team
-teammate's first tool call after each instruction is pushed, never the consolidator's, documenter's
-or orchestrator's (`design/build-plan.md` §M43; `design/harness.md` §"Agent teams"). **Built in the
-worktree `~/Zikaron-m43`** (branch `m43-instruction-push`, its own `.venv`), the brief and build
-reviewed together to APPROVED (`reviews/m43-instruction-push-review.md`). Done-when 2's four live
-runs are done, their results in `research/teammate-hook-probe.md` §"M43 live run, in-process" and
-the three sections after it; the resumed subagent's prompt shape they found is served. Done-when 3
-is measured (`research/teammate-hook-probe.md` §"The gate's cost per tool call" and §"Processes
-per tool call and turn"). Lands through its pull request, as `0.4.3`. Owed:
-- **After the merge, re-install the four projects** that run this tree's `.venv`
-  (`python -m zikaron.install --project . --harness claude-code --components both` in each, §"Where
-  the stores are"): until then their subagents are told of a block nothing delivers.
+**In progress: the planner's allow rule** (operator, 2026-11-29: *"let's then start working on a
+proper fix you proposed"*). The install pre-approves no shell command, so under auto mode the
+classifier decides the orchestrator's planner call, and in `~/Memory` on 2026-11-29 it refused
+`--apply` as destructive — the first refusal among the planner `--apply` calls in this machine's
+transcripts that record what decided them (`research/planner-allow-rule.md`).
+A narrow allow rule stands under auto mode and reaches a subagent's calls, measured: with
+`~/Memory`'s hand-added rule every planner call was the rule's to decide, not the classifier's
+(`research/planner-allow-rule.md`). Plan:
+1. **Done**: worktree `~/Zikaron-planner-allow` on `planner-allow-rule`, its own `.venv`; it
+   carries this tree's uncommitted `0.4.4.dev0` and FINDINGS edits too, to be staged here before
+   the pull.
+2. **Done**: a Claude Code memory install adds `Bash(<venv>/bin/zikaron code-knowledge plan *)` to
+   `permissions.allow`, withheld under `--no-trust-tools` with a note; tests, and the stale live
+   settings test brought up to M43's triggers.
+3. **Done**: `design/code-knowledge.md` §5.2, `design/harness.md`'s gates and install rows,
+   `README.md`, the flag's help and the Claude Code skill's permissions paragraph.
+4. **Done**: measured from `~/Memory`'s re-run, which needs no scratch run since its rule is the
+   installer's text.
+5. **Done, folded in** (operator, 2026-11-29: *"Let's fold option 3 into the PR"*): Claude Code
+   refuses a subagent's `Write` of a Markdown file named `report…`, `summary…`, `findings…` or
+   `analysis…`, before any rule (`research/planner-allow-rule.md`), so such a source's document
+   takes one more leading underscore than the source (`design/code-knowledge.md` §3.2,
+   `core/code_knowledge/layout.py`), and one at the unescaped name is moved.
+6. **Gate green, the live check passed** (`research/planner-allow-rule.md` §"The live check"),
+   **and the review APPROVED** (`reviews/planner-allow-rule-review.md`); lands through its pull
+   request, as `0.4.4`. **`~/Memory` runs the worktree's `.venv` since that check** (operator,
+   2026-11-29), installed with `--force`, so the worktree stays until the merge; then re-install
+   `~/Memory` from this tree's `.venv` with `--force`.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory` and `~/PythonPlayground`; a project that
@@ -124,9 +132,9 @@ re-derives it here).
 - **Use `Explore`, not `general-purpose`, for a read-only sweep**; `general-purpose` fans out.
 - **The task tracker does not survive compaction** (operator, 2026-09-28): a plan lives here.
 - **Harness versions are recorded, never re-probed** (operator, 2026-10-16). kiro-cli's
-  auto-update stays on, and each result records its kiro version (operator, 2026-10-29); kiro-cli
-  3.0, due at the end of October 2026, makes V3 the default, and 2.35.1, installed here, reaches
-  it by `--v3` (`research/kiro-v3-probe.md`).
+  auto-update stays on, and each result records its kiro version (operator, 2026-10-29). kiro-cli
+  3.0 is to make V3 the default; this machine still had 2.35.1 on 2026-11-23, which reaches V3 by
+  `--v3` (`research/kiro-v3-probe.md`).
 - **Live tests stay small**: one module of a few files for code knowledge, never a large codebase
   (operator, 2026-10-28).
 - **The host is busy** (operator, 2026-09-29 and 2026-10-11): no latency figure measured on it is
@@ -139,12 +147,15 @@ re-derives it here).
 `<project>/.zikaron/`, one per directory, no global tier. **`~/Trading/LeibaTrader`,
 `~/Dividends`, `~/Memory` and `~/PythonPlayground` run this repository's `.venv`**, an editable
 install, deliberately (operator, 2026-09-30): an uncommitted edit here is live there at their next
-service or MCP start. **So code is changed in a git worktree with a `.venv` of its own, never in
+service or MCP start. **`~/Memory` runs the `~/Zikaron-planner-allow` worktree's instead until the
+planner-allow merge** (§"Current state"), so an edit there is live in `~/Memory` meanwhile. **So code is changed in a git worktree with a `.venv` of its own, never in
 this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
-working and it will be distractive if zikaron breaks"*); prose may be edited here. Ask a venv which code it runs from outside any checkout, or with `-P`: run
-inside one, `python -c` imports that checkout's `zikaron` from the current directory instead.
-LeibaTrader is the primary real-work store and documents its code with code knowledge; its memory `f6eb10e5-6cf1-4805-bdf4-5d24ed0a71f5` has been false since M40-1, and
-retiring it is the operator's. `~/Memory` is a sibling project's store, read-only for this agent
+working and it will be distractive if zikaron breaks"*); prose may be edited here. Ask a venv
+which code it runs from outside any checkout, or with `-P`: run inside one, `python -c` imports
+that checkout's `zikaron` from the current directory instead. LeibaTrader is the primary real-work
+store and documents its code with code knowledge; its memory
+`f6eb10e5-6cf1-4805-bdf4-5d24ed0a71f5` has been false since M40-1, and retiring it is the
+operator's. `~/Memory` is a sibling project's store, read-only for this agent
 without the operator's per-task say-so; the consolidation A/B there has no pre-run baseline.
 
 **Never snapshot a store with `cp memory.db`**: copied while a service holds its WAL, the file

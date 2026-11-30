@@ -388,7 +388,7 @@ and under **Claude Code**:
 | `.claude/agents/zikaron-documenter.md` | the documentation subagent, as frontmatter plus its prompt |
 | `.claude/agents/zikaron-code-orchestrator.md` | the subagent your session spawns, in the background, to run a code-documentation run |
 | `.claude/skills/zikaron-document-code/SKILL.md` | how to document a module of your code ([Code knowledge](#code-knowledge)) |
-| `.claude/settings.local.json` | hooks for session start, each message, each subagent start and stop, each teammate's idle, each tool call behind a shell check that starts the hook only while a task or message is waiting to be pushed, and each search ([Code knowledge](#code-knowledge)), plus both approval keys, `enabledMcpjsonServers` and `permissions.allow` |
+| `.claude/settings.local.json` | hooks for session start, each message, each subagent start and stop, each teammate's idle, each tool call behind a shell check that starts the hook only while a task or message is waiting to be pushed, and each search ([Code knowledge](#code-knowledge)), plus both approval keys, `enabledMcpjsonServers` and `permissions.allow`, the second also allowing the code-documentation planner's command |
 | `.mcp.json` | both servers: `zikaron` for your own tools, `zikaron-consolidator` for the consolidation verbs — each marked `alwaysLoad` so their descriptions are in context from the start rather than fetched per tool |
 
 With `--components guards` the install writes `.claude/settings.local.json` alone, and in it only
@@ -501,6 +501,11 @@ If Zikaron's tools are missing after a fresh install, check `/mcp` for a server 
 before looking anywhere else — an unapproved server is simply absent, with nothing saying why. If
 they are present but every write interrupts you, it is `permissions.allow` that did not take.
 
+**`permissions.allow` also allows one shell command**, the code-documentation planner's:
+`Bash(<venv>/bin/zikaron code-knowledge plan *)`, naming the `zikaron` beside the install's
+`zikaron-mcp`. Under auto mode a background subagent's shell command is the classifier's to
+decide, and it has refused the planner's `--apply`, which removes and moves documentation files.
+
 **A fourth prompt is deliberately left live.** The first time a consolidation meets a group too
 large for the harness to deliver, the group is written to a file and Claude Code asks whether the
 consolidator may read from the runtime directory. Allow it for the session — and expect it again in
@@ -508,9 +513,11 @@ the next one, because session scope is the only scope that grant has. It is not 
 purpose: Claude Code cannot restrict a file-reading tool to one path in subagent config, so this
 prompt is the only point at which that grant is put to you as a question.
 
-`--no-trust-tools` withholds both written keys for *your* tools. It withholds them from the
-code-documentation run as well, whose orchestrator and documenters call the same server, so under
-that flag a run asks in your session per Zikaron call. It does not withhold them for the
+`--no-trust-tools` withholds both written keys for *your* tools, and the planner's command. It
+withholds them from the code-documentation run as well, whose orchestrator and documenters call
+the same server, so under that flag a run asks in your session per Zikaron call and, outside auto
+mode, per planner call — under auto mode the classifier decides the planner's, and has refused it.
+It does not withhold them for the
 consolidator's: a subagent has nobody to answer a permission prompt, so an unapproved **MCP** tool
 there does not ask, it fails at the moment consolidation needs it. The file read above is the
 exception — that one prompts.
@@ -596,7 +603,7 @@ usually shows something else: told the rule when its session starts, it reaches 
 | `--consolidator-model <id>` | the consolidator's model, over `--model` |
 | `--documenter-model <id>` | the code documenter's model, over `--model` |
 | `--orchestrator-model <id>` | the code orchestrator's model, over `--model` |
-| `--no-trust-tools` | do not pre-approve Zikaron's own tools, so every Zikaron tool call asks permission |
+| `--no-trust-tools` | do not pre-approve Zikaron's own tools or, under Claude Code, the code-documentation planner's command, so every Zikaron tool call and planner call asks permission |
 | `--components {memory,guards,both}` | what to install: the memory store (the default), the guards above, or both; every model flag is refused with `guards`, which ships no agent |
 | `--force` | replace a symlink at a shipped path, and overwrite entries wired to a different Zikaron install that would otherwise be refused. It also stops merging: a server entry — `.mcp.json`'s, or kiro's `mcpServers` — is replaced **whole**, so a key you added to Zikaron's own entry goes, and under Claude Code a Zikaron hook group is replaced whole, so a hook of your own inside it goes too. Both are named in the output |
 
@@ -794,7 +801,11 @@ documents such a directory in full — its report says `globs: none` — and the
 its globs removes what the update added.
 
 The documents go under `code-knowledge/`, mirroring your tree —
-`code-knowledge/src/billing/invoice.py.md` describes `src/billing/invoice.py` — and **each module
+`code-knowledge/src/billing/invoice.py.md` describes `src/billing/invoice.py`, and a file whose name,
+leading underscores aside, begins `report`, `summary`, `findings` or `analysis`, in any case, gets
+one more leading underscore than the file has — `_report.py.md` for `report.py`, `__report.py.md`
+for `_report.py` — since Claude Code refuses a subagent a
+Markdown file named so — and **each module
 is a knowledge base of its own**: the skill registers `code-knowledge/src/billing/` as the knowledge
 base `code-knowledge/src/billing`, or refreshes it, so a search can keep to one module. A directory
 inside one you have documented, or containing one, is refused, since its documents would be
@@ -807,11 +818,10 @@ Zikaron's tools — the project's memory, which it may search and add to, and it
 which it may search, code knowledge's own excepted since a document there can be stale, and
 changes none of — and nothing else; it has no shell. Under Claude Code the background run's
 permission prompts appear in your session, naming the subagent asking: you are asked to approve the
-orchestrator's shell commands — the one it finds the project root with, then the planner's when it
-first runs; allow that for the session, or you are asked again at later batches — and each
-document a documenter writes, unless you allow edits for the session. Under auto mode, the
-interactive default since Claude Code 2.1.283, none is put to you: the classifier decides the
-commands, and an edit inside the project is approved outright. One run at a time in a session: a
+shell command the orchestrator finds the project root with — the planner's own is allowed by the
+install's rule — and each document a documenter writes, unless you allow edits for the session.
+Under auto mode, the interactive default since Claude Code 2.1.283, neither is put to you: the
+classifier decides the command, and an edit inside the project is approved outright. One run at a time in a session: a
 second request while a run is out waits, and your session starts it when the first run reports. A
 headless run asks nothing and so is refused unless you give it the permission up front:
 `--permission-mode bypassPermissions`, best kept to a copy of the project, or `--allowedTools`
@@ -1061,6 +1071,7 @@ symptoms it cannot see.
 | kiro: a session has none of Zikaron's hooks or tools, and nothing says why | kiro's V3 engine skipped your agent config and ran its default agent. Either the config is still in V2's shape — what an install made before Zikaron supported V3 left, and what kiro-cli 3.0's update finds — so run `kiro-cli agent upgrade <dir>` and then re-run the installer; or, interactively, the folder was not trusted at kiro's trust screen, which loads no workspace agent, hook or MCP server until it is |
 | the agent has no `zikaron_*` tools | kiro: `/tools`, and check `@zikaron` is in the agent's `tools`. Claude Code: `/mcp`, and check neither server is pending approval — then check whether that agent's own frontmatter sets `tools:`, which overrides the project-wide registration entirely (below) |
 | every Zikaron tool call asks permission | kiro: the agent's `permissions.rules` lacks the `mcp` rule over `zikaron/*` — re-run the installer without `--no-trust-tools`, or add `{"capability": "mcp", "match": ["zikaron/*"], "effect": "allow"}` yourself. Claude Code: it is `permissions.allow` in `settings.local.json` that did not take |
+| Claude Code: a documentation run reports the planner's command refused | `permissions.allow` in `settings.local.json` must carry `Bash(<venv>/bin/zikaron code-knowledge plan *)` naming the `zikaron` beside `.mcp.json`'s `zikaron-mcp`; an install made with `--no-trust-tools`, or one whose venv has since moved, leaves none that matches — re-run the installer |
 | a knowledge search returns nothing, or too little | `zikaron_knowledge_status` (or `zikaron knowledge status <name>`) — a corpus **refreshing** answers from what is already indexed, but one building for the first time answers nothing until it finishes. `reindex_required` means it has no usable index **right now**: never built, or a rebuild emptied it and was interrupted before it finished, or its database is gone, or the configured embedding model changed since it was built. `refresh` rebuilds it — and if it does not, the `log` line of `zikaron knowledge status <name>` names where that build wrote why |
 | knowledge results look wrong for the file on disk | the index has drifted; nothing refreshes it on a schedule. A result whose file changed since indexing is marked `stale` — run `refresh` |
 | `zikaron init` or `zikaron knowledge` refuses: "this project's service … runs …", or "… is older than this command … and names no version" | the running service is another version than the command — usually one started before an upgrade. Do what the message says: stop that process if the command is the newer install, or run the command from the install the project's hook and `.mcp.json` name |

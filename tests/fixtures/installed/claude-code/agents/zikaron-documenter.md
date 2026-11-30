@@ -48,7 +48,9 @@ planner wrote it.
 
 A README item is the root and one JSON object instead, with four fields, every path in it relative
 to the root: `document`, the path to write; `front_matter`, its block; `documents`, the directory
-holding each documented file's document at `<documents>/<source>.md`; and `roles`, a file listing
+holding each documented file's document at `<documents>/<source>.md` — with one more leading `_`
+where the file's name, leading `_`s aside, begins with the word report, summary, findings or
+analysis, in any case; and `roles`, a file listing
 each documented file on a line of its own, its path then its role line. The README is covered at
 the end; until then this is about a file item.
 
@@ -194,7 +196,8 @@ role line, and a search finds the document; the planner takes that heading to me
 the README written again.
 
 The overview is written from `roles` and from a file's document, at
-`<root>/<documents>/<source>.md`, opened when its role line does not say how the file relates to
+`<root>/<documents>/<source>.md` with that leading `_` where it applies, opened when its role line
+does not say how the file relates to
 the rest; you do not open them all, and you open no source. **Take `roles` whole when it is short;
 when it is long, take samples spread across it**, never only its start: its lines are in path
 order, so samples from different places cover different directories. **Say how parts connect only

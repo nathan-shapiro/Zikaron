@@ -70,6 +70,7 @@ CONSOLIDATOR_AGENT_NAME: Final = "zikaron-consolidator"
 _HOOK_SCRIPT: Final = "zikaron-hook"
 _MCP_SCRIPT: Final = "zikaron-mcp"
 _GUARD_SCRIPT: Final = "zikaron-guard"
+_PLANNER_SCRIPT: Final = "zikaron"
 
 #: The memory store's two kiro trigger names, **read from the seam rather than spelled again**. A
 #: second copy here would drift: the harness-table drift guard covers spec↔design and nothing
@@ -201,6 +202,12 @@ class Commands(NamedTuple):
     def guard(self) -> Path:
         """`zikaron-guard`, beside `zikaron-hook`: every console script lands in one directory."""
         return self.hook.with_name(_GUARD_SCRIPT)
+
+    @property
+    def planner(self) -> Path:
+        """`zikaron`, beside `zikaron-mcp`, which is where the code orchestrator's prompt tells it
+        to find the planner (`code_knowledge.CLAUDE_CODE_PLANNER_COMMAND`)."""
+        return self.mcp.with_name(_PLANNER_SCRIPT)
 
     @classmethod
     def from_this_interpreter(cls) -> "Commands":
@@ -467,6 +474,17 @@ def claude_mcp_servers_value(commands: Commands) -> dict[str, object]:
         MCP_SERVER_NAME: server_entry(commands, mode="primary", always_load=True),
         CONSOLIDATOR_AGENT_NAME: server_entry(commands, mode="consolidator", always_load=True),
     }
+
+
+def claude_planner_allow_rule(commands: Commands) -> str:
+    """The `permissions.allow` rule for the code orchestrator's planner calls.
+
+    A background subagent's shell call is decided by the session's permission mode, and under auto
+    mode a classifier refused `--apply` as destructive (`design/code-knowledge.md` §5.2), where a
+    narrow rule like this one is honored. A rule naming a bare `zikaron` would match nothing the
+    orchestrator runs, since its prompt has it call the planner by path.
+    """
+    return f"Bash({commands.planner} code-knowledge plan *)"
 
 
 def consolidator_agent_markdown(commands: Commands, *, model: str) -> str:

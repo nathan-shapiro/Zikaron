@@ -585,6 +585,12 @@ spill directory ("Consolidator tool grant" above; kiro-probe §53, §55). So a d
 two questions for a human: folder trust, once per directory, and the spill-`Read` prompt, once per
 consolidating session.
 
+**A fifth interaction is pre-answered, outside the MCP gates: the code orchestrator's planner
+call.** `permissions.allow` also carries `Bash(<venv>/bin/zikaron code-knowledge plan *)`, withheld
+by `--no-trust-tools` as `mcp__zikaron` is, because under auto mode a background subagent's shell
+call is the classifier's to decide and the classifier refused the planner's `--apply` once
+(`design/code-knowledge.md` §5.2).
+
 | Gate | Fires | Answered by | Observed |
 |---|---|---|---|
 | 1. Folder trust | first entry to a directory Claude Code has not seen | nothing we write — it is the *user's* decision | fires, and **names our `permissions.allow` entries as a warning** |
@@ -593,7 +599,8 @@ consolidating session.
 
 Gate 1 is new to this design and is a **product cost, not a defect**: installing Zikaron makes a folder
 look less trustworthy on first entry, because the trust dialog reads `permissions.allow` and surfaces it
-as *"⚠ This folder pre-approves 2 tool permissions … Only proceed if you trust this configuration."* The
+as *"⚠ This folder pre-approves 2 tool permissions … Only proceed if you trust this configuration."*,
+the count being the `permissions.allow` entries. The
 default trade stands — per-write prompts push against the write policy, and D30's evidence is that
 under-writing already dominates, so friction on writes is the wrong direction — but the cost belongs in
 writing. `--no-trust-tools` is the escape for an operator who would rather have the prompts.
@@ -601,7 +608,7 @@ writing. `--no-trust-tools` is the escape for an operator who would rather have 
 Gate 1 **presumably does not fire in an already-trusted directory** — *inferred, unmeasured*
 (`dogfood-checkpoint` §1); it is why the question could only be answered in a throwaway at all.
 **If that inference holds it is the more consequential half:** installing into an already-trusted
-directory pre-approves both servers with **no disclosure shown to anyone, ever**, since the trust
+directory pre-approves both servers and the planner with **no disclosure shown to anyone, ever**, since the trust
 dialog is the only disclosure point in the flow and it is skipped exactly where installs normally
 happen — a developer's own existing project. `--no-trust-tools` is the escape, and this is the
 argument for weighing it rather than treating the default as settled.
@@ -949,7 +956,7 @@ or both:
 | Search reminder entry | the same file's `PostToolUse`, beside the guards' group there | memory | `zikaron-hook`, one group, the seam's matcher and a handler per `if` filter (§"The table", `design/code-knowledge.md` §6) |
 | Instruction push entries | the same file's `PreToolUse`, beside the guards' group there, and `SubagentStop`, each the gate line; `TeammateIdle`, plain | memory | `zikaron-hook` behind a shell test for a pending marker (`install/entries.py::instruction_gate_command`, §"Agent teams"); `TeammateIdle` is ungated, since it sets a marker where none exists |
 | Guard entries | the same file's `PreToolUse` and `PostToolUse` | guards | `zikaron-guard`, each group with its matcher and its own `timeout` |
-| Tool approval | the same `settings.local.json` | memory | **two keys, not one**: `enabledMcpjsonServers` and `permissions.allow` — see below |
+| Tool approval | the same `settings.local.json` | memory | **two keys, not one**: `enabledMcpjsonServers` and `permissions.allow`, the second also carrying the planner's rule — see below |
 | MCP servers | `.mcp.json` | memory | two: `zikaron` (`--mode primary`), `zikaron-consolidator` (`--mode consolidator`), each with `alwaysLoad: true` |
 | Consolidator | `.claude/agents/zikaron-consolidator.md` | memory | YAML frontmatter, prompt as body |
 | Skill | `.claude/skills/zikaron-consolidate/SKILL.md` | memory | YAML frontmatter, body |
@@ -1072,6 +1079,12 @@ consolidator`, which is where D32 implements it anyway.
   available-but-not-allowed tool there does not ask — it fails at the moment consolidation needs
   it. `--no-trust-tools` is a statement about *your* writes, not about
   whether consolidation can run.
+
+  **`permissions.allow` also carries the planner's rule, and it follows `--no-trust-tools` too**:
+  `Bash(<venv>/bin/zikaron code-knowledge plan *)`, for the code orchestrator's planner calls,
+  whose `--apply` writes into the project (`design/code-knowledge.md` §5.2). Its path is the
+  `zikaron` beside the `.mcp.json` server's `zikaron-mcp`, since the orchestrator takes the planner
+  from there and a rule naming any other path matches nothing it runs.
 
   **Both keys are now measured to have their intended effect** — interactively, in M16
   (`dogfood-checkpoint` §1; §"Three approval gates" above): no load-time prompt and no per-call
