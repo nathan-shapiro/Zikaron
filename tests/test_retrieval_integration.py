@@ -147,12 +147,14 @@ async def test_a_paraphrase_retrieves_the_memory_it_paraphrases(
     the right memory? A paraphrase sharing almost no vocabulary with the record is the case
     `retrieval.md` says needs both arms — 0.667 for either arm alone against 0.800 fused."""
     async with await _store_with_memories(tmp_path, encoder) as store:
-        printed = await reads.surface(
-            store.connection,
-            prompt="the database tests keep failing when I run them on the build server",
-            call=_read_call(_config(tmp_path), encoder),
-            limit=1,
-        )
+        printed = (
+            await reads.surface(
+                store.pool,
+                prompt="the database tests keep failing when I run them on the build server",
+                call=_read_call(_config(tmp_path), encoder),
+                limit=1,
+            )
+        ).value
         assert "PGHOST" in printed
         assert printed.startswith(block.HEADER)
 
@@ -163,12 +165,11 @@ async def test_an_exact_error_string_retrieves_its_memory(
     """The other measured category: on error strings each arm scores 0.967 and the hybrid 1.000. The
     identifier here — `protoc` — is exactly the shape the lexical arm exists to catch."""
     async with await _store_with_memories(tmp_path, encoder) as store:
-        hits = await reads.search(
-            store.connection,
-            text="protoc 3.21",
-            call=_read_call(_config(tmp_path), encoder),
-            limit=1,
-        )
+        hits = (
+            await reads.search(
+                store.pool, text="protoc 3.21", call=_read_call(_config(tmp_path), encoder), limit=1
+            )
+        ).value
         assert [hit.gist for hit in hits] == [_MEMORIES[1][0]]
 
 
@@ -180,8 +181,8 @@ async def test_the_whole_read_path_is_deterministic_against_the_real_model(
     async with await _store_with_memories(tmp_path, encoder) as store:
         call = _read_call(_config(tmp_path), encoder)
         prompt = "which JDK does the release build want"
-        first = await reads.surface(store.connection, prompt=prompt, call=call)
-        second = await reads.surface(store.connection, prompt=prompt, call=call)
+        first = (await reads.surface(store.pool, prompt=prompt, call=call)).value
+        second = (await reads.surface(store.pool, prompt=prompt, call=call)).value
         assert first == second
         assert "Java 17" in first
 

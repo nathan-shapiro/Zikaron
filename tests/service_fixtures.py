@@ -23,6 +23,7 @@ from zikaron.core.store.store import Store
 from zikaron.service.access_log import AccessLog
 from zikaron.service.context import ActivityTracker, ServiceContext
 from zikaron.service.envelope import ResolvedEnvelope
+from zikaron.service.event_writer import EventWriter
 from zikaron.service.spawned_builds import SpawnedBuilds
 
 MAX_DEPTH: Final = 32
@@ -41,19 +42,20 @@ def envelope(
 
 
 @asynccontextmanager
-async def _access_log(store: Store) -> AsyncIterator[AccessLog]:
-    """A live access log over `store`, closed however the test ends.
+async def _event_writer(store: Store) -> AsyncIterator[EventWriter]:
+    """A running event writer over `store`, stopped however the test ends.
 
-    Live rather than stopped, deliberately. Every dispatch test then runs with the seam's
-    instrumentation on, which is what makes a test *about* the access log ordinary rather than
-    special — and a shape that could be built with it off would let the whole of it be unexercised
-    while every dispatch test still passed. A test that wants the unlogged control closes it.
+    Live, with the access log posting to it, deliberately. Every dispatch test then runs with the
+    seam's instrumentation on, which is what makes a test *about* the access log ordinary rather
+    than special — and a shape that could be built with it off would let the whole of it be
+    unexercised while every dispatch test still passed. A test that wants the unlogged control
+    builds a stopped `AccessLog`.
     """
-    log = await AccessLog.open(store.path)
+    events = await EventWriter.open(store.path)
     try:
-        yield log
+        yield events
     finally:
-        await log.close()
+        await events.close()
 
 
 @asynccontextmanager
@@ -66,7 +68,7 @@ async def open_context(tmp_path: Path, overrides: str = "") -> AsyncIterator[Ser
     encoder = FakeEncoder()
     async with (
         await Store.create(tmp_path / ".zikaron", cfg, encoder) as store,
-        _access_log(store) as log,
+        _event_writer(store) as events,
     ):
         yield ServiceContext(
             store=store,
@@ -77,7 +79,8 @@ async def open_context(tmp_path: Path, overrides: str = "") -> AsyncIterator[Ser
             consolidation=ConsolidationSettings.from_config(cfg),
             supersession_max_depth=cfg.get_int("supersession_max_depth"),
             activity=ActivityTracker(last_activity=time.monotonic()),
-            access_log=log,
+            events=events,
+            access_log=AccessLog(events),
         )
 
 
@@ -98,7 +101,7 @@ async def context_over(
     encoder = FakeEncoder()
     async with (
         await Store.open(store_dir, cfg) as store,
-        _access_log(store) as log,
+        _event_writer(store) as events,
     ):
         yield ServiceContext(
             store=store,
@@ -109,6 +112,7 @@ async def context_over(
             consolidation=ConsolidationSettings.from_config(cfg),
             supersession_max_depth=cfg.get_int("supersession_max_depth"),
             activity=ActivityTracker(last_activity=time.monotonic()),
-            access_log=log,
+            events=events,
+            access_log=AccessLog(events),
             spawned_builds=SpawnedBuilds() if spawned_builds is None else spawned_builds,
         )

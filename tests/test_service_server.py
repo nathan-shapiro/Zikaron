@@ -18,6 +18,7 @@ from typing import cast
 import pytest
 
 from tests.fake_encoder import FakeEncoder, unit_at
+from tests.served_group_fixtures import set_long_term
 from tests.service_fixtures import open_context
 from zikaron.core.errors import ErrorCode
 from zikaron.core.events import ClientKind
@@ -859,10 +860,7 @@ async def _write_anchored_pair(ctx: ServiceContext) -> tuple[str, str]:
     assert isinstance(anchor_result, dict)
     anchor_uuid = anchor_result["uuid"]
     assert isinstance(anchor_uuid, str)
-    await ctx.store.connection.execute(
-        "UPDATE memory SET tier = 'long_term' WHERE uuid = ?", (anchor_uuid,)
-    )
-    await ctx.store.connection.commit()
+    await set_long_term(ctx, anchor_uuid)
 
     embedded_member = f"{_MEMBER[0]}{PREFIX_SEPARATOR}{_MEMBER[1]}"
     ctx.encoder.planned[embedded_member] = unit_at(10.0, ctx.encoder.dim)

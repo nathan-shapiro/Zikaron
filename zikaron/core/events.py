@@ -50,8 +50,8 @@ class EventKind(StrEnum):
     CONSOLIDATE_RUN = "consolidate_run"
     #: The access log. Every kind above is semantic — *this memory was amended* — where this one
     #: says only what was asked of the store, including what was asked and refused. Exempt from
-    #: invariant 10: the seam sees a handler only once it has committed, so this row commits after
-    #: it, in its own transaction, and is best-effort.
+    #: invariant 10: the seam sees a handler only once it has committed, so this row is posted after
+    #: it, commits in a later batch of the event writer's, and is best-effort.
     CALL = "call"
     #: The one kind no client emits: a spawned build has no envelope and mints its own label.
     KNOWLEDGE_BUILD = "knowledge_build"
@@ -314,7 +314,8 @@ _CODE_WIRE_NAMES: Final[tuple[str, ...]] = tuple(code.wire_name for code in Erro
 
 #: `call`'s reachable refusals: every domain code, plus the one protocol code a dispatched handler
 #: can produce. `values` holds strings rather than enum members, which is what lets a set span two
-#: layers' declarations while `log_event`'s membership check stays as strong as every other field's.
+#: layers' declarations while `EventRow.build`'s membership check stays as strong as every other
+#: field's.
 _CALL_ERROR_CODE = DetailField(
     "error_code", values=(*_CODE_WIRE_NAMES, INTERNAL_ERROR_WIRE_NAME), nullable=True
 )
@@ -535,9 +536,9 @@ EVENT_SPECS: Final[Mapping[EventKind, EventSpec]] = MappingProxyType(
 #
 # **Every kind now has a typed value, and that set is closed rather than merely full.** Each kind's
 # type arrived with the verb that writes it, because a dataclass nothing constructs is dead code —
-# and none could be skipped, since `log_event` takes an `EventDetail` and there is no dict-shaped
-# way in. A *new* kind therefore cannot be logged until its type exists, which is the property that
-# was being protected while five of them were still unwritten.
+# and none could be skipped, since `EventRow.build` takes an `EventDetail` and there is no
+# dict-shaped way in. A *new* kind therefore cannot be logged until its type exists, which is the
+# property that was being protected while five of them were still unwritten.
 
 
 class EventDetail:
@@ -891,7 +892,7 @@ class CallDetail(EventDetail):
 
     `error_code` is `str | None` and never an enum member. `ErrorCode` is an `IntEnum`, so
     `EventSpec.validate`'s `str(value)` would read `'-32005'` where the contract says `'bounds'`;
-    a member would be refused inside the guarded write and the row dropped, leaving an access log
+    a member would be refused when the row is built and the row dropped, leaving an access log
     holding no refusal at all. Whoever raises one converts it, in a converter typed over both error
     enums so `mypy --strict` refuses a bare string at the call site.
 

@@ -35,29 +35,26 @@ PRAGMAS: Final[tuple[str, ...]] = (
 #: (`research/m35-implementation-evidence.md`).
 SERVING_PRAGMA: Final = "PRAGMA busy_timeout = 0"
 
-#: The access log's own connection, which writes nothing but `event` rows on a caller's response
-#: path. Three of these differ from `PRAGMAS` above, each because the value that is right for a
-#: handler is wrong for a write no caller is waiting on the outcome of:
+#: The event writer's own connection, which writes nothing but `event` rows: the memory read verbs'
+#: and the access log's (`zikaron/service/event_writer.py`). Two of these differ from `PRAGMAS`
+#: above:
 #:
-#: - **`busy_timeout` at zero**, because a whole `BUSY_TIMEOUT_MS` of a caller's latency behind a
-#:   lock it has no stake in is worse than a dropped audit row. On a connection of its own, since on
-#:   the writer the row would also queue behind the writer's own lock.
-#: - **`synchronous = NORMAL`**, so a row is a WAL append rather than an `fsync` on every
-#:   dispatched RPC's response path. What it gives up is the last few rows after a power loss,
-#:   which "best-effort" already concedes.
-#: - **`wal_autocheckpoint` at zero**, for the same reason one rung out: a commit crossing the
-#:   default page threshold would run the checkpoint — database-file `fsync` included — on that
-#:   same response path. The store's writer and read connections keep the default, so the WAL is
-#:   checkpointed at whichever of their commits finds the WAL past that threshold, or at the store's
-#:   close; this connection simply never pays for it.
+#: - **`busy_timeout` at zero**, because the transaction primitive polls for the write lock itself
+#:   on a connection that `polls_for_lock`, against a batch's budget. On a connection of its own,
+#:   since on the store's writer the rows would also queue behind that connection's own lock.
+#: - **`synchronous = NORMAL`**, so a batch is a WAL append rather than an `fsync`. For a `call` row
+#:   the last few lost to a power loss are what "best-effort" concedes; for a read's rows, the
+#:   store's writer commits at SQLite's default, `FULL`, which syncs every WAL frame before its own,
+#:   so a durable `amend` never lacks the `surface` that preceded it.
 #:
-#: `test_ddl.py` holds the rest equal to `PRAGMAS`, so the difference stays these three.
-ACCESS_LOG_PRAGMAS: Final[tuple[str, ...]] = (
+#: It keeps SQLite's automatic checkpoint, since it is the store's busiest committer: a store taking
+#: pushes and no writes would otherwise grow its WAL until it closed. `test_ddl.py` holds the rest
+#: equal to `PRAGMAS`, so the difference stays these two.
+EVENT_WRITER_PRAGMAS: Final[tuple[str, ...]] = (
     "PRAGMA journal_mode = WAL",
     "PRAGMA busy_timeout = 0",
     "PRAGMA foreign_keys = ON",
     "PRAGMA synchronous = NORMAL",
-    "PRAGMA wal_autocheckpoint = 0",
 )
 
 _MEMORY: Final = """

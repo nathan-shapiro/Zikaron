@@ -74,8 +74,7 @@ async def test_no_two_transactions_nest_on_the_writer_whatever_the_interleaving(
 ) -> None:
     """One write held open briefly — well inside every budget — while reads and writes arrive
     concurrently. Every one succeeds; before serialization the writes met a nested `BEGIN` and
-    answered `internal_error`. Which reads retry depends on timing, so outcomes are asserted, not
-    retries."""
+    answered `internal_error`."""
     async with open_context(tmp_path) as ctx:
         real_finalize = transactions.finalize
 

@@ -4559,7 +4559,7 @@ Normative after this milestone:
     (the service's refusal) and `unanswered` (a push sent and not answered by the deadline).
     `deadline_exceeded`, which the section today names only as *"the internal deadline"*, is spelled
     out as the pre-send case (item 7).
-- `design/retrieval.md` §"One read is one transaction, and the instrumentation is inside it": it
+- `design/retrieval.md` §"One read is one transaction": it
   gains the one server-side retry of item 2 and its `IMMEDIATE` mode, the read's single wait budget
   with `surface`'s taken from its caller's deadline (item 7), and the connection a read runs on. Its
   cost bullet names the committed case "by another process" only; it now names the held lock too,
@@ -9401,6 +9401,278 @@ the consolidator. D32 suppressed push for every subagent because kiro's V2 paylo
 - **Not** enabling teams, editing a user's agent definitions, or working around a tmux teammate's
   missing `SendMessage`.
 - **Not** a change to the push block, its ranking or the main policy text.
+
+## M44 — A hundred agents' pushes queued on one write lock: reads that write nothing, and events committed in batches
+
+Normative, written by the build: **`design/retrieval.md` §"One read is one transaction"**,
+retitled past those first words, which stay what the corpus cites (`build-plan.md`'s M35 brief
+cites the whole title and moves to the short form), and its consequences restated as items 1–4
+make them; **`design/architecture.md`** §"The service's connections: one writer, a read pool, one
+wait budget", its classification paragraph included (items 1–3 and 6), §"A push the agent never
+saw is never recorded as shown" (its checks, its margin's path and its account of how each kind of
+wedge reads in `hook.log`, items 3–5 and 7), §"Validation precedence — fixed, because the order is
+observable" (item 2 moves a memory read's rungs ahead of any lease, so the order it states is
+restated), §Errors' `deadline_passed` and `store_busy` rows and its paragraph on a read's
+`index_failed`, §"What a rejected call does and does not change"'s sentence on the `call` row,
+§"Idle self-stop"'s account of shutdown (item 5), §"The model loads behind the socket", whose
+self-stop item 5 reuses, and the paragraph naming the clean-stop record's reasons under
+§"Validation: unknown keys per file, ranges on the effective config", which gains item 5's, and
+`socket_lost`, which `README.md`'s list and `lifecycle.py` have and it lacks;
+**`design/schema.md`** invariant 10's text (its `call` sentence, and a clause saying the invariant
+binds a mutation's events, which is why a read's events may commit after the read), §"The `event`
+log, per kind"'s opening and its paragraph on a refused push, §"`call` is an access log, and every
+other kind is a semantic one", the `call` row of the per-kind table and its DDL comment, §"D30's
+six signals, as queries"' ground that a `store_busy` refusal is the likeliest to lose its `call`
+row (items 3 and 7), and §"Linked sessions"' paragraph on the honest limit of the session
+denominator, whose `deadline_passed` push no longer has anything to roll back; the code's own
+statements of what changes: `zikaron/core/store/pool.py`'s module docstring and its account of the
+pool's size, `holders.py`'s and `methods.py`'s module docstrings, `log_event`'s docstring,
+`ddl.py`'s account of the access log's pragmas with the `test_ddl.py` assertion that pins it,
+`core/events.py`'s comment on the `CALL` kind, `mcp/connection.py`'s rationale for its request
+timeout, and `core/store/deadline.py`'s module docstring on where a budget starts; and
+**`README.md`**'s list of `stopping: reason=…` values under Files and logs, which gains item 5's,
+and its troubleshooting row for a service that is running but stops answering, the wedge
+account's second copy, restated with `architecture.md`'s (item 7). Done-when 4 holds the build to
+every other passage these items falsify. No decision row moves: D5's read, D12's push and D30's
+signals are unchanged in what they record, and only where and when the rows are written changes.
+Decisions (operator, 2026-11-30): no interim deadline change — *"I propose to skip "1", and do "2"
+right away"*; `memory_search` included, a push answered after its batch commits, the knowledge
+index's search and onnxruntime's thread count left out until measured — *"1. Agreed 2. Agreed 3.
+Agreed 4. Agreed"*; and the pool's size kept, after the prototype measured the agreed 16 worse —
+*"Yes, let's keep it 4."* Evidence: `research/hook-concurrency-2026-11-30.md`.
+
+**What was found.** A cloud VM with 128 cores runs 30–100 Claude Code agents on one repository,
+so on one store and one service, and its `hook.log` often says `unanswered`: a push sent and not
+answered within the hook's 2 s. The cause found here is in the service, and nothing in its
+mechanism depends on the core count. A push is a read, so it leases one of `POOL_SIZE = 4` pool
+connections for its whole handler, the query's embed included. Its read also writes its own
+`surface_call` and `surface` rows, and every dispatched RPC's access-log `call` row is a second
+writer, on a second connection. Under WAL a deferred read that then writes is refused whenever
+another connection holds the write lock or has committed since its snapshot
+(`retrieval.md` §"One read is one transaction"), so nearly every push reads twice. At 100
+concurrent pushes on a 12-core machine, 198 of 201 first attempts were refused and retried
+`IMMEDIATE`, the wait for a pool connection was 606 ms p50, and 62 of 201 `call` rows were
+dropped. A larger pool and an `IMMEDIATE`-first push each left the hook's latency where it was.
+A prototype, worktree `~/Zikaron-m44`, made the read write nothing and committed the events of
+many requests in one transaction. With 100 pushes sent at once over the socket it served 140
+pushes a second against the shipped service's 79, the slowest push took 709 ms against 1,272, and
+nothing was refused or dropped. With onnxruntime at one thread the same prototype served 144, 110
+and 101 a second at pools of 4, 8 and 16, a read's transaction taking 10.5, 38 and 84 ms as 4, 8
+and 16 ran at once. The prototype held its lease until its events committed, and committed them on
+the store's writer; this brief does neither, so done-when 2 measures the build and not the
+prototype.
+
+### What ships
+
+1. **`memory_surface` and `memory_search` read in a transaction that writes nothing.** The core
+   read (`core/retrieval/reads.py`) returns its value together with the event rows that record it
+   — `surface_call` and one `surface` per returned memory, or one `search` — and writes none of
+   them; the caller persists them. Both arms, `chunk_count` and the pool row load stay one deferred
+   transaction, which is what `chunk_count`'s coverage comparison needs. The event rows are built
+   from that transaction's results, so they still describe its snapshot. With no write in it, a
+   read is never refused for a commit since its snapshot, and the retry and its `IMMEDIATE`
+   second pass go. A read that SQLite still refuses as contention answers `store_busy`, a
+   `surface` carrying a deadline included: nothing waited, so no bound cut it, and the hook
+   already relays that code. It is not retried.
+2. **The two memory read verbs lease a pool connection around their read transaction alone.** A
+   third `Access` member, `Access.RECORDED_READ`, classifies them beside their handlers: the
+   dispatcher hands such a handler no connection, and the handler embeds its query, then leases
+   for the read transaction, then releases the lease before its events are committed. So neither
+   holds a lease while it waits for the write lock or for its model. `memory_surface` keeps its
+   caller's absolute deadline, which the dispatcher reads as it does today and passes to the
+   handler. `memory_search`, whose caller sends none, and a `surface` that carries none, take the
+   service's budget for the lease and the batch from after the embed, as a write takes it at its
+   `BEGIN`, so an embed that outlasts the budget, a cold load, leaves each a whole one.
+   §"The service's connections" rules out a cycle because nothing holding the writer waits on a
+   lease and nothing waits for the writer while holding a read snapshot; both hold of the event
+   writer too, which waits on no lease, and which a memory read verb waits for holding neither a
+   snapshot nor a lease. The knowledge index's reads stay `Access.READ` and keep their lease for
+   their whole handler, embed included, because their several transactions with corpus opens
+   between them need it.
+3. **One event writer commits events in batches.** It is a task in the service on a connection of
+   its own, not the store's writer: the access log's private connection becomes the event
+   writer's, under the same transaction primitive. On the store's writer, a push's events would
+   also queue behind that connection's own lock, and so behind the one wedge that pushes survive
+   today — a writer's lock held with no transaction open, which `architecture.md` §"A push the
+   agent never saw is never recorded as shown" says looks healthy in `hook.log`. The event writer
+   takes everything queued, commits it in one `IMMEDIATE` transaction, and while that commits the
+   next batch accumulates, so no timer sets a batch's size. A batch is what was queued when the
+   event writer took it, before its `BEGIN`; whatever queues while it waits for the lock or
+   commits is the next batch. A batch polls for the write lock for one `ddl.BUSY_TIMEOUT_MS` from
+   its own `BEGIN`; refused at that, it fails as contention (item 5), and the next batch starts a
+   fresh budget. The event writer has two entries:
+   - **committed**, for the two memory read verbs: the request's answer waits for its batch's
+     `COMMIT`. A `surface` row then exists before the agent can act on the block, so an `amend`
+     the block prompted always has a larger `event.id` than its `surface`, which D30's repair
+     signal relies on (`schema.md` §"D30's six signals, as queries"). A request's rows are
+     inserted consecutively, in the order the core read returned them.
+   - **posted**, for the access log's `call` rows: nothing waits for them. A `call` row is posted
+     after its handler has returned, so it follows that request's own events in the log, as it
+     follows a write's commit today.
+
+   **A payload is validated when it is queued**, through `EVENT_SPECS`, so one bad row fails its
+   own request and no batch. **A row's `at` is stamped when the row is built** — by the read for
+   its events, at the dispatch seam for a `call` row — so a row committed late still says when its
+   call happened; `event.id` is the order, as it was. The connection keeps `synchronous = NORMAL`.
+   For a `call` row that is the access log's existing concession; for `surface_call`, `surface`
+   and `search`, which are not best-effort, the reason is that the store's writer commits at
+   SQLite's default `synchronous`, `FULL` on all three tested interpreters (measured; the store
+   sets none), which syncs every WAL frame before its own, so a durable `amend` never lacks the
+   `surface` that preceded it, and what a power loss can take is the last pushes with nothing
+   after them. It checkpoints at SQLite's default threshold instead of never, because the event
+   writer is now the store's busiest committer, and a store taking pushes and no writes would
+   otherwise grow its WAL until the store closes.
+4. **A request's deadline is honored inside the batch, and an item has one owner at a time.**
+   Each committed item carries its request's deadline, and `surface`'s four checks become: before
+   any work; after the embed, before the lease; after the read, before the item is queued; and in
+   the batch, once it holds the write lock, before any row is inserted. That last check **claims**
+   every item still in time and withdraws the rest; the batch then inserts the claimed items' rows
+   and commits, and nothing is written for a withdrawn item. Until its item is claimed, a
+   requester withdraws it at its deadline or on cancellation, whatever phase the batch is in, a
+   batch still waiting for the lock or the one before it still committing included; withdrawn at
+   its deadline, it answers then, `deadline_passed` or `store_busy` by which bound cut the wait,
+   as today. Once its item is claimed, a requester's wait is no longer cut: it answers what the
+   `COMMIT` returns. The claim and the withdrawal are each made on the event loop with no `await`
+   between test and mark, so no item is both answered `deadline_passed` and committed.
+   `dispatch.DEADLINE_MARGIN_MS` covers the path from the claiming check to the hook's `recv`: the
+   batch's inserts, its `COMMIT` with any checkpoint inside it, waking every requester the batch
+   committed, encoding, the socket and the hook's wake. Done-when 3 measures that path under a
+   burst.
+5. **Failures, the event writer's own end, and shutdown.** A batch can be refused the write lock
+   at its budget. No committed item is normally still in it then, since each one's own bound
+   began before the batch's `BEGIN` and its requester withdrew it first (item 4); one a late timer
+   left there answers `store_busy`, the code a wait the service's budget cut answers today.
+   A batch that fails any other way — a `BEGIN` refused for a reason that is not contention, an
+   insert, the `COMMIT` — gives each committed item still in it, claimed or not, the failure the
+   primitive's failure map names, as a read's own failure does today. In each case its posted rows
+   are dropped under the access log's latch — one log line per run of failures, cleared by the
+   next batch that lands — which now covers contention too: a row dropped at once behind a busy
+   lock was routine and silent, and a lock that outlasts a whole budget is not. **The event
+   writer's task ending for any reason but shutdown stops the service**, as a failed model load
+   does (`architecture.md` §"The model loads behind the socket"). A watch on that task is one of
+   `main`'s self-stopping tasks, as `lifecycle.stop_on_encoder_failure` is on the load: when the
+   task ends — a connection the primitive closed after a rollback it could not complete, or an
+   exception no layer named — the watch logs the task's exception with its traceback, writes the
+   stop line `reason=event_writer_failed`, unlinks the socket and shuts the server down, so the
+   service never runs on behind a `health()` that answers ready with no event writer.
+   Start-if-absent replaces only a service that has stopped. The task itself is the context's,
+   and `ServiceContext.close` is what stops it.
+   **At shutdown** the handlers are cancelled first (§"Idle self-stop"), and a requester cancelled
+   while it waits withdraws its item as a late one does, since nobody will see its answer — unless
+   its batch has already claimed it, the shutdown counterpart of item 4's margin race. Then
+   `ServiceContext.close` stops the event writer, which takes nothing more, commits the posted
+   rows still queued within one `ddl.BUSY_TIMEOUT_MS`, drops them silently if that is refused, and
+   closes its connection before the store closes. A row posted after that is dropped silently, as
+   a stopped access log drops it today.
+6. **The pool stays at `POOL_SIZE = 4`.** Its rationale changes. It was sized for one session's
+   clients each holding a lease across a cold model load. That case is now the knowledge index's
+   reads' alone, which embed inside their lease; `memory_surface` and `memory_search` embed before
+   they take one. It is kept at 4 because a larger pool measured worse (§"What was found").
+7. **The access log keeps its contract and loses its own transaction.** One `call` row per
+   dispatched RPC; posted, so nothing on a response path waits for it; best-effort, so a failed
+   batch drops it. It is no longer dropped because the write lock is held at the instant it is
+   attempted: it waits in the queue, and is dropped only when the lock outlasts its batch's budget.
+   So a `call` row now lands behind a write lock held for less than that, which today drops it,
+   and `architecture.md`'s account of how each kind of wedge reads in `hook.log` is restated from
+   that. The `call` row's exemption from invariant 10 stands, for the reason it has always had.
+8. **`experiments/hook_concurrency.py`, `experiments/hook_concurrency_phases.py` and
+   `experiments/hook_concurrency_timed_service.py`** ship with the note that used them. The phases
+   harness's counters are restated against the build's seams in this milestone, so it measures
+   either tree, and both harnesses count requests and rows from the wire and the store after the
+   service has stopped rather than from its internals — so that the 128-core VM can confirm the
+   result from a checkout with its `.venv`.
+
+### Invariants and properties to cover
+
+- **The read writes nothing.** With another connection holding the write lock in an open
+  `IMMEDIATE` transaction, a `surface` and a `search` complete their read and wait only in the
+  event writer, and answer once the lock is released, with every row they record present.
+- **Answered means committed.** When a `surface` or `search` answers, its rows are visible from
+  another connection. A `surface`'s rows are consecutive by `event.id` and share its `op_id`, and
+  an `amend` issued after the answer has a larger `event.id` than every one of them.
+- **Batching.** With the write lock held and one batch already waiting for it, twenty `surface`
+  calls that queue behind it are committed in one transaction, the one after that batch's, once
+  the lock is released, each call's `surface_call` present exactly once with its own `surface`
+  rows.
+- **No lease is held across the wait for the write lock.** With the write lock held, more memory
+  read calls than the pool has connections all complete their reads before the lock is released.
+- **No lease is held across the embed.** With the encoder held, more memory read calls than the
+  pool has connections all wait on it, and a `knowledge_list` sent meanwhile is leased and
+  answers.
+- **A wedged store writer leaves pushes alone.** With the store writer's connection lock held and
+  no transaction open, a `surface` and a `search` answer and record their rows.
+- **Deadlines.** An item still unclaimed when its deadline passes — while its batch waits for the
+  lock, and while the batch before it commits — answers at its deadline by the bound that cut it,
+  and its rows are absent once the lock is released and the batch commits. With `COMMIT` held
+  open, a requester whose deadline passes after its item was claimed answers its block, and its
+  rows are present. `memory_search`'s budget, and that of a `surface` carrying no deadline, starts
+  after its embed. A malformed and late `surface` answers `bounds`.
+- **The access log.** Exactly one `call` row per dispatched RPC, as `test_access_log.py` holds
+  today; a `call` row never delays its answer; behind a held write lock a `knowledge_list`
+  answers at once and its `call` row lands once the lock is released; a batch refused the lock at
+  its budget drops its posted rows and reports once, contention included, until a batch lands; a
+  posted payload refused at validation drops its own row and leaves the rest of its batch.
+- **Payloads and stamps.** A committed item whose payload is refused at validation fails its own
+  request, and the rest of its batch commits. A row committed after a held lock is released
+  carries the instant it was built.
+- **Failure.** A committed item still in a batch refused the lock at its budget answers
+  `store_busy`, tested at the event writer's own seam with an item whose bound outlasts the
+  batch's, since no request produces one (item 5); a batch that fails any other way gives each
+  committed item still in it its mapped code. The event writer's task ending — its connection
+  closed by the primitive, or an exception no layer named — stops the service with
+  `reason=event_writer_failed` and the task's traceback in `service.log`.
+- **Shutdown.** Posted rows queued before shutdown are committed; an unclaimed item whose requester
+  shutdown cancelled leaves no row; a row posted after the event writer stops is dropped without
+  a report.
+- **The WAL is checkpointed** on a store taking pushes and no writes.
+- **The same store and query push byte-identical blocks** (`coding-standards.md` §4).
+
+### Done when
+
+1. `./check.sh` is green, and `experiments/new_line_coverage.py` names no uncovered line.
+2. **Measured against the shipped service on one machine at one load**, arms run back to back with
+   the load average printed per arm: `ZK_DIRECT=1 hook_concurrency_phases.py 100 3`, and at
+   concurrency 1 for 300 rounds so that each arm's p50 there is over as many pushes as the burst
+   arm's, each on the shipped tree and on the build's worktree with its own `.venv`; in each
+   100-wide burst, one `memory_remember` sent 100 ms in. The bar is sized to the decision it
+   forces, which is whether this ships, and is counted from the wire and from the store after the
+   service has stopped, not from the service's internals. At 100 concurrent pushes, on the build:
+   no push answers an error, and every push answers before its deadline; `surface_call` rows
+   and `call` rows whose method is `memory_surface` each equal the pushes sent; the build serves
+   at least 1.5 times the shipped service's pushes per second; at concurrency 1 its p50 is no more
+   than 5 ms above the shipped service's; and it does not answer the `memory_remember`
+   `store_busy` in a burst where the shipped service served it, its latency recorded on both. A
+   run in which the shipped arm misses a deadline too is void rather than a failure of the build,
+   since this host is busy (`FINDINGS.md`). `hook_concurrency.py` at 1, 8, 16, 32, 64 and 100 is
+   recorded beside them, without a bar, since on 12 cores its hook processes contend for CPU with
+   the service. Results join `research/hook-concurrency-2026-11-30.md`.
+3. **The margin, re-measured.** `experiments/m35_commit_path_margin.py` stamps the batch's
+   claiming check (item 4) instead of the block's render, each stamp carrying its item's `op_id`
+   and each client recording the same, so a burst's answers pair with their claims. It runs
+   sequentially as before and again with 100 pushes sent at once, each run long enough that the
+   event writer checkpoints at least once. `DEADLINE_MARGIN_MS` stays above the largest path
+   either run measures, or is raised to clear it, and `research/m35-implementation-evidence.md`
+   records which, and whether the largest path was a batch that checkpointed. The note states the
+   margin as a share of the hook's 2 s, as M35 did at 1%; past 100 ms, 5%, the distribution goes
+   to the operator before the constant moves, the alternative on that side being a claiming check
+   after the inserts. The constant stays one, so it is `knowledge_remind`'s margin too, on a hook
+   that waits 1 s and whose path has no `COMMIT`; the note states the share of each. The
+   experiment's default source store no longer exists, so a `VACUUM INTO` copy of a real store is
+   its source.
+4. Every passage in `design/`, `README.md`, `CLAUDE.md`, `FINDINGS.md`, `zikaron/` and `tests/` that
+   states a fact items 1–7 contradict is rewritten, judged by meaning, not by match. The briefs
+   above, which record what each milestone shipped, are excepted. The list under "Normative,
+   written by the build" seeds that sweep and does not bound it.
+5. memory-reviewer reaches APPROVED on the brief and on the build.
+
+### Scope fence
+
+- **Not** the knowledge index's reads, which keep their lease span and their own counters.
+- **Not** onnxruntime's thread count, until the 128-core VM has measured it.
+- **Not** the pool's size, and not the hook's deadlines, the push block or its ranking.
+- **Not** the write verbs: `remember`, `amend`, `retire`, `fetch` and the consolidator's methods
+  keep their events inside their own transactions on the writer (invariant 10).
+- **Not** a second service process per store.
 
 ## Standing notes for whoever picks this up
 

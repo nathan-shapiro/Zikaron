@@ -105,6 +105,7 @@ class TestTheAnswer:
     async def test_it_is_recorded_by_a_call_row(self, tmp_path: Path) -> None:
         async with open_context(tmp_path) as ctx:
             await _remind(ctx, str(tmp_path))
+            await ctx.events.flushed()
             rows = await (await ctx.store.writer()).execute_fetchall(
                 "SELECT detail FROM event WHERE kind = 'call' ORDER BY id"
             )

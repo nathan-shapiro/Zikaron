@@ -483,8 +483,9 @@ error payload now carries the file and key.
 from.** With three layers, "why does this project behave differently" is otherwise a two-file hunt.
 
 **And one record is written when the service stops cleanly, naming which condition fired** —
-`reason=idle`, `reason=store_replaced`, `reason=encoder_failed`, or the signal that asked for the
-stop, `reason=sigterm` or `reason=sigint` — with the store directory and how long it had been idle.
+`reason=idle`, `reason=store_replaced`, `reason=socket_lost`, `reason=encoder_failed`,
+`reason=event_writer_failed`, or the signal that asked for the stop, `reason=sigterm` or
+`reason=sigint` — with the store directory and how long it had been idle.
 Added after an inspection of a real machine found four stores, one live service, and four
 `service.log` files whose last entry was the startup config dump: `idle_self_stop` unlinked, shut
 down and returned in silence, so the only line any exit path had ever written was the forced-exit
@@ -492,9 +493,12 @@ down and returned in silence, so the only line any exit path had ever written wa
 a failed one — and left "did this service stop, or is it wedged?" answerable only with `ps`. The
 reasons are distinguished because their diagnoses differ: `idle` is routine; `store_replaced`
 means the file this process had open is no longer the one at its path, which is someone moving,
-deleting or restoring a store underneath a running service; `encoder_failed` means the model
-this service bound the socket ahead of never loaded, or loaded at a width the store cannot use
-(§"The model loads behind the socket"); and a signal reason means the process was asked to stop,
+deleting or restoring a store underneath a running service; `socket_lost` means the socket file
+this process bound was removed or replaced, so no client could reach it (§"Idle self-stop");
+`encoder_failed` means the model this service bound the socket ahead of never loaded, or loaded at
+a width the store cannot use (§"The model loads behind the socket"); `event_writer_failed` means
+the task that commits the memory reads' and the access log's rows ended, and the line before it
+carries why (§"The service's connections"); and a signal reason means the process was asked to stop,
 so its loop was running — a wedged loop never runs the handler (§"What a service that stops
 answering writes").
 
@@ -827,6 +831,12 @@ and not a guarantee, since shutdown cancels handler tasks rather than draining t
 that was ever delivered before: the equivalent failure used to reach the client as a poll deadline and
 nothing else.
 
+**The event writer's task ending stops the service the same way**, by a watch of the same shape among
+`main`'s self-stopping tasks: it logs the task's exception with its traceback, writes the stop line
+`reason=event_writer_failed`, unlinks the socket and shuts the server down (§"The service's connections").
+Left running, the service would answer `health()` ready while every memory read answered `store_busy`
+and no `call` row landed — the state above with another cause.
+
 **One state this does not cover, named because the machinery around it looks complete.** Everything above
 assumes the load terminates. A load that *hangs* rather than fails — a cold artifact download against a
 network read with no deadline — never latches, so the watch never fires and `health()` goes on answering
@@ -1021,6 +1031,14 @@ moment it needs to exit, and normal interpreter shutdown is not guaranteed to fi
 something has already failed to close in time. This is a deliberate choice of engineering effort, not a claim
 that the graceful path is airtight against every internal race in a dependency this project does not own.
 
+**What shutdown does to the event writer follows from that order.** The handlers are cancelled first, and
+a memory read cancelled while its rows wait withdraws them as a late one does, since nobody will see its
+answer — unless its batch has already claimed them, the shutdown counterpart of the margin race
+(§"A push the agent never saw is never recorded as shown"). Then `ServiceContext.close` stops the event
+writer, which takes nothing more, commits the `call` rows still queued within one `ddl.BUSY_TIMEOUT_MS`,
+drops them silently if that is refused, and closes its connection before the store closes. A row posted
+after that is dropped silently.
+
 ### The service's connections: one writer, a read pool, one wait budget
 
 **Every transaction on a connection holds that connection's lock for its whole span**, so no two nest,
@@ -1033,54 +1051,73 @@ the knowledge writes among them, which cover the registry statements alone so no
 the writer's lock is held.
 
 **Which connection a request gets is decided by the method, which is classified once, beside its handler,
-as a read or a write.** A method is a write if it can write `memory.db` other than the event rows it emits
-about itself: `memory_remember`, `memory_amend`, `memory_retire`, `memory_fetch` (it mints receipts), the
-five consolidator methods, and `knowledge_add`, `knowledge_rename` and `knowledge_remove`. A write runs on
-the one **writer** connection. A read — the rest — leases a connection from a small **pool** for its
-handler's whole span, since a knowledge read runs several transactions with corpus opens between them. Pool
-connections open lazily, up to a fixed size chosen to cover one session's concurrent clients across a cold
-model load, when every read that arrives holds its lease while it waits on the one load; they get the
-store's pragmas and `sqlite-vec`, and close with the service and on a failed startup. Waits only point from
-the pool to the writer: nothing holding the writer waits on a lease, and nothing waits for the writer while
-holding a read snapshot, so no cycle can form.
+as a read, a write or a recorded read.** A method is a write if it can write `memory.db` other than the
+event rows it emits about itself: `memory_remember`, `memory_amend`, `memory_retire`, `memory_fetch` (it
+mints receipts), the five consolidator methods, and `knowledge_add`, `knowledge_rename` and
+`knowledge_remove`. A write runs on the one **writer** connection. A **recorded read** — `memory_search` and
+`memory_surface` — is handed no connection: it embeds its query, leases one from the pool for its read
+transaction alone, and commits its rows through the event writer below. A read — the rest, the knowledge
+index's — leases a connection from a small **pool** for its handler's whole span, since a knowledge read runs
+several transactions with corpus opens between them. Pool connections open lazily, up to a fixed size of
+four: it was chosen to cover one session's concurrent clients across a cold model load, when each read that
+arrived held its lease while it waited on the one load — a case now the knowledge reads' alone, since a
+recorded read embeds before it leases — and it stays at four because a larger pool measured worse, a read's
+transaction taking 10.5, 38 and 84 ms as 4, 8 and 16 ran at once (`research/hook-concurrency-2026-11-30.md`
+§5). Pool connections get the store's pragmas and `sqlite-vec`, and close with the service and on a failed
+startup. Waits only point from the pool to the writers: nothing holding the writer or the event writer waits
+on a lease, and nothing waits for either while holding a read snapshot or a lease, so no cycle can form.
 
-**A transaction on the writer opens `BEGIN IMMEDIATE`; one on a pool connection is deferred**, except a
-read's retry (`retrieval.md` §"One read is one transaction"). A deferred transaction that reads before it
-writes is refused at once with `SQLITE_BUSY_SNAPSHOT` when another connection commits between the two,
-and `busy_timeout` never retries that. Another connection can be another process — the detached indexer's
-build row, a second service on the same store through another runtime directory (§"Start-if-absent,
-without a thundering herd"), an operator's shell — so no in-process lock closes it; `IMMEDIATE` does, by
-taking the write lock before the first read. The indexer's own `memory.db` handle is a store's writer and
-opens `IMMEDIATE` the same way. The access log's connection stays deferred. A deferred transaction that
+**The event writer is a connection of its own, and the one that commits events outside a mutation**:
+the recorded reads' `surface_call`, `surface` and `search` rows, and every dispatched call's `call` row
+(`zikaron/service/event_writer.py`). It commits many requests' rows in one transaction: a batch is what was
+queued when it took it, before its `BEGIN`, and whatever queues while that batch waits for the lock or
+commits is the next one, so no timer sets a batch's size. A recorded read's answer waits for its batch's
+`COMMIT`; a `call` row is posted, and nothing waits for it. Not the store's writer, so its rows queue behind
+SQLite's write lock alone and never behind the writer's own lock, and a writer wedged holding that lock with
+no transaction open leaves pushes answering (§"A push the agent never saw is never recorded as shown"). Its
+connection runs at `synchronous = NORMAL` and keeps SQLite's automatic checkpoint, since it is the store's
+busiest committer (`ddl.EVENT_WRITER_PRAGMAS`). Its task ending for any reason but shutdown stops the
+service, as a failed model load does (§"The model loads behind the socket").
+
+**A transaction on the writer opens `BEGIN IMMEDIATE`; one on a pool connection is deferred**, and a
+recorded read's writes nothing (`retrieval.md` §"One read is one transaction"). A deferred transaction that
+reads before it writes is refused at once with `SQLITE_BUSY_SNAPSHOT` when another connection commits
+between the two, and `busy_timeout` never retries that. Another connection can be another process — the
+detached indexer's build row, a second service on the same store through another runtime directory
+(§"Start-if-absent, without a thundering herd"), an operator's shell — so no in-process lock closes it;
+`IMMEDIATE` does, by taking the write lock before the first read. The indexer's own `memory.db` handle is a
+store's writer and opens `IMMEDIATE` the same way, as does the event writer's. A deferred transaction that
 has read is refused at once even with no commit in between, while another connection merely *holds* the
 write lock — plain `SQLITE_BUSY`, measured, `busy_timeout` again not retrying — so on a corpus database
 every transaction that writes after reading opens `IMMEDIATE` too: a build's, the lock's clearing, and
 the migration; reads, the no-wait counter write and a database's creation stay deferred
 (`knowledge-index.md` §"6. The indexer process").
 
-**Every transaction on the writer, and every read, has one wait budget, `ddl.BUSY_TIMEOUT_MS`, for the
-wait for its connection and the wait for SQLite's write lock together.** On the writer the budget starts
-when the transaction is asked for — after any embed its method does first — and the primitive waits for the
-connection's lock no later than it, then polls for the write lock with what is left. A read's budget starts
-at its dispatch and covers its lease wait, its query's embed and its retry's poll — so an embed that
-outlasts the budget, a cold load, leaves the retry no wait. Without the one budget the waits compound: a
-writer queued behind another writer that is itself waiting for the write lock would wait one budget for the
-connection and another for the write lock, past the client timeout derived from one. A `memory_surface` carrying
-`deadline_at_ms` takes its budget from its caller's deadline instead (§"Degraded modes"). A task that asks
-for a connection lock it already holds fails at once — a programming error, not contention.
+**Every transaction on the writer, every read, and every batch has one wait budget,
+`ddl.BUSY_TIMEOUT_MS`, for the wait for its connection and the wait for SQLite's write lock together.** On
+the writer the budget starts when the transaction is asked for — after any embed its method does first — and
+the primitive waits for the connection's lock no later than it, then polls for the write lock with what is
+left. A knowledge read's budget starts at its dispatch and covers its lease wait. A recorded read's
+starts after its embed, as a write's does, and covers its lease wait and its rows' wait in the event
+writer together, so an embed that outlasts the budget, a cold load, leaves it a whole one; a batch's
+own starts at its `BEGIN`. Without the one budget the waits compound: a writer queued behind another
+writer that is itself waiting for the write lock would wait one budget for the connection and another for
+the write lock, past the client timeout derived from one. A `memory_surface` carrying `deadline_at_ms` takes
+its bound from its caller's deadline instead (§"Degraded modes"). A task that asks for a connection lock it
+already holds fails at once — a programming error, not contention.
 
-**The wait for the write lock is the primitive's, not SQLite's.** Once a store is open its writer and every
-pool connection run at `busy_timeout = 0`, and an `IMMEDIATE` transaction's `BEGIN` is retried — pausing
-from 1 ms, doubling to 25 ms — until the lock is free or the deadline is reached, then refused as
-contention. SQLite's own busy handler cannot be bounded by a deadline: measured on macOS with the SQLite
-uv's managed Python ships, it overran `busy_timeout` by 0.6–1 s at `BEGIN IMMEDIATE`, where the same
-SQLite on Linux was exact (`research/m35-implementation-evidence.md`). Under WAL, `BEGIN IMMEDIATE` is
-where a serving transaction waits for another connection's write lock, so it is the only statement polled;
-a read's upgrade is refused at once, as it always was, and retried from `IMMEDIATE`. A store's open,
-and a migration's `BEGIN IMMEDIATE`, still run under SQLite's own 5 s wait — `memory.db`'s because no
-request's deadline applies before the socket exists, a corpus database's because its connections keep
-`busy_timeout` at 5 s (`knowledge-index.md` §3.2) and its migration runs inside whichever request
-first opens it.
+**The wait for the write lock is the primitive's, not SQLite's.** Once a store is open its writer, the
+event writer and every pool connection run at `busy_timeout = 0`, and an `IMMEDIATE` transaction's
+`BEGIN` is retried — pausing from 1 ms, doubling to 25 ms — until the lock is free or the deadline is
+reached, then refused as contention. SQLite's own busy handler cannot be bounded by a deadline: measured
+on macOS with the SQLite uv's managed Python ships, it overran `busy_timeout` by 0.6–1 s at
+`BEGIN IMMEDIATE`, where the same SQLite on Linux was exact (`research/m35-implementation-evidence.md`).
+Under WAL, `BEGIN IMMEDIATE` is where a serving transaction waits for another connection's write lock,
+so it is the only statement polled; a deferred transaction's upgrade is refused at once, which is why no
+serving read writes. A store's open, and a migration's `BEGIN IMMEDIATE`, still run under SQLite's own
+5 s wait — `memory.db`'s because no request's deadline applies before the socket exists, a corpus
+database's because its connections keep `busy_timeout` at 5 s (`knowledge-index.md` §3.2) and its
+migration runs inside whichever request first opens it.
 
 **The primitive's refusals before any statement runs are answered by the dispatcher**, with the method as
 `verb`: a lock or lease wait that reached the service's budget, and a writer a failed rollback closed while
@@ -1399,8 +1436,8 @@ none.
 
 A `surface` row means *this session was shown this memory*, and it is the denominator of D30's repair
 signal. The hook abandons its request at its own deadline, and the service cannot see the hook's clock — so
-before `deadline_at_ms` it finished and committed anyway on a cold model load, a slow embed, or a read's
-retry waiting for the writer, and the rows counted a block nobody read.
+before `deadline_at_ms` it finished and committed anyway on a cold model load, a slow embed, or its rows
+waiting for the write lock, and the rows counted a block nobody read.
 
 **`deadline_at_ms` is absolute rather than a remaining duration** because a duration is measured from when
 the service *reads* the request: a busy loop reads late, and a wedge that clears finds every push it missed
@@ -1409,24 +1446,31 @@ machine and share its realtime clock; NTP slew is microseconds per second, and a
 failure — rare, self-limiting, and accepted. `time.monotonic()` is not used, because its reference point is
 undefined across processes. Absent, a `surface` has no deadline and takes the `search` budget.
 
-**Past `deadline_at_ms` less a margin, a `surface` answers `deadline_passed` and commits nothing** — no
+**Past `deadline_at_ms` less a margin, a `surface` answers `deadline_passed` and records nothing** — no
 `surface_call`, no `surface` row. The service checks at four points, and they are the rule: before any
-work; after the query's embed, before `BEGIN`, so a push whose embed outlasted its deadline spends no read
-pass; after a refused first attempt, before deciding to retry; and inside the transaction immediately before
-`COMMIT`. The read-pool lease wait and the retry's wait for the write lock are cut at the same instant, and
-a contention refusal from either is `deadline_passed` whenever the request carries a deadline — decided by
-which bound cut the wait, never by reading the clock a second time, since the event loop fires a timer up to
-one tick of its clock's resolution early, so a wait can end just before the instant a second reading would
-demand. A failure that is not contention keeps its own code, so a defect is never masked as lateness.
+work; after the query's embed, before the lease, so a push whose embed outlasted its deadline spends no
+read pass; after the read, before its rows are queued; and in the event writer's batch, once it holds the
+write lock and before any row is inserted. That last check **claims** every item still in time and
+withdraws the rest, and nothing is written for a withdrawn item. Until its item is claimed, a push
+withdraws it at its deadline or when it is cancelled, whatever the batch is doing — still waiting for the
+lock, or queued behind a batch still committing — and answers then; once claimed, its wait is no longer
+cut, and it answers what the `COMMIT` returns. The claim and the withdrawal are each made on the event loop
+with no `await` between the test and the mark, so no push is both refused and recorded. The lease wait and
+the rows' wait are cut by the one bound, and a refusal from either is `deadline_passed` whenever the
+request carries a deadline — decided by which bound cut the wait, never by reading the clock a second
+time, since the event loop fires a timer up to one tick of its clock's resolution early, so a wait can end
+just before the instant a second reading would demand. A failure that is not contention keeps its own
+code, so a defect is never masked as lateness.
 
-**The margin covers the path from the check before `COMMIT` to the hook's `recv` returning** — the `COMMIT`
-and its WAL `fsync`, the worker-to-loop handoff, the `call` row attempt, encoding, the socket, and the hook's
-wake — because losing the race there records a push as shown that nobody saw. It is
-`dispatch.DEADLINE_MARGIN_MS`, set above the largest such path measured under the host's working load —
-not from socket transit on an idle host (`research/m35-implementation-evidence.md` has the distribution);
-the refusal path is shorter and covered by the same constant, and losing it only turns `deadline_passed`
-into `unanswered`. What remains is a race stated, not a gap left: a commit landing
-just inside the margin whose answer is slower than the margin is still counted.
+**The margin covers the path from the claiming check to the hook's `recv` returning** — the batch's
+inserts, its `COMMIT` with any checkpoint inside it, waking every requester the batch
+committed, encoding, the socket, and the hook's wake — because losing the race there records a push as
+shown that nobody saw. It is `dispatch.DEADLINE_MARGIN_MS`, set above the largest such path measured under
+a burst of concurrent pushes on the host's working load — not from socket transit on an idle host
+(`research/m35-implementation-evidence.md` has the distribution); the refusal path is shorter and
+covered by the same constant, and losing it only turns `deadline_passed` into `unanswered`. What remains
+is a race stated, not a gap left: a batch claimed just inside the margin whose answer is slower than the
+margin is still counted.
 
 **`hook.log` records three kinds of lateness, and they are different facts.** `deadline_exceeded` is a
 push abandoned *before* it was sent — connecting consumed the budget — which the service never received.
@@ -1438,18 +1482,21 @@ logged as `starting` followed by its own word** (§"Degraded modes"), so the fac
 **What D30's denominator loses is the pushes the agent did not see**: the `deadline_passed` and
 `unanswered` lines in `hook.log`, whether bare or after `starting`, less the margin race. The access log's `deadline_passed`
 rows among `memory_surface` calls are a different population, and neither bounds the other — a refusal
-answered under a held writer reaches the hook and drops its `call` row, and one issued after a cold-load
-embed lands its row and reaches a hook that has already gone.
+answered under a write lock held past a batch's budget reaches the hook and loses its `call` row, and one
+issued after a cold-load embed lands its row and reaches a hook that has already gone.
 
 **How each kind of wedge reads in `hook.log`**, since the service answers `health()` before any handler runs:
 
 - **a blocked event loop** logs `transport` on every push, though the socket connects;
-- **a wedge holding the writer** answers every later push at its deadline, from the retry's own refusal —
-  `deadline_passed` when that answer wins the margin race, `unanswered` when it loses — and its `call` rows
-  drop under the held lock, so the run has **no `call` rows behind it**;
+- **a wedge holding SQLite's write lock** — the store's writer inside a long transaction, or another
+  process — answers every later push at its deadline, from its rows' wait: `deadline_passed` when that
+  answer wins the margin race, `unanswered` when it loses. Its `call` rows wait behind the lock with the
+  pushes' and are dropped once it has outlasted a batch's budget, which `service.log` says once, so a
+  wedge longer than that has **no `call` rows behind it**, and a shorter one lands them late, in one run
+  as the lock clears; writes answer `store_busy` meanwhile;
 - **a wedge that has pinned every read-pool lease** answers each push at its lease wait with
-  `deadline_passed`, and its `call` rows land, since the write lock is free — so the same run **with**
-  `call` rows is an exhausted pool;
+  `deadline_passed`, and its `call` rows land as they are posted, since the write lock is free; writes
+  succeed meanwhile, so the same run **with** writes succeeding beside it is an exhausted pool;
 - **a push whose own handler hangs** — an embed or a statement that never returns — logs `unanswered`.
 
 In every case `service.log`'s long-request line names the request (§"What a service that stops answering
@@ -2199,8 +2246,8 @@ requires elsewhere. The precise rule, in three parts:
 - **It may commit audit events.** `version_conflict` and `no_receipt` are `event` kinds that D30's
   version-conflict signal *counts*, so they have to be durable; they commit in their own transaction, one row
   per offending uuid. **No other error writes a *semantic* event.** Every refusal that reached dispatch —
-  `bounds` included — is recorded by the access log's `call` row instead, written after the handler in its
-  own transaction and best-effort (`schema.md` §"`call` is an access log").
+  `bounds` included — is recorded by the access log's `call` row instead, posted to the event writer after
+  the handler, committed in a later batch, and best-effort (`schema.md` §"`call` is an access log").
 - **A version conflict also mints a receipt.** The conflict payload returns the current full record, so it
   mints a `conflict` receipt at the current version in the same transaction (`schema.md` invariant 9) —
   without which D26's "re-decide in one round trip" would be false, because the retry would fail for want of
@@ -2224,16 +2271,16 @@ and it raises no error code. Rounds 7–8 had a rung-0 `store_busy`, for the cas
 `session_client` insert could not commit; that table is gone (§"`label_source` is derived, not stored") and so is
 the failure. Rung 0 never changes which error a request returns.
 
-**`memory_surface`'s `deadline_at_ms` is validated whole by the dispatcher, before the read-pool lease,
+**`memory_surface`'s `deadline_at_ms` is validated whole by the dispatcher, before its handler runs,
 ahead of the rest of `surface`'s parameter rung** — an integer, no more than `ddl.BUSY_TIMEOUT_MS` in the
-future, or `bounds` — because it bounds the lease wait, which must be bounded only by a value validation
-has accepted. It runs inside the dispatcher's accounting, so its `bounds` writes a `call` row as the
-handler's does. The rest of the rung — `prompt`, `limit` — runs in the handler after the lease. Both answer
-`bounds`, so the order is observable only in `data.field`. `bounds` is decided before any of the four
-deadline checks, so a request both malformed and late answers `bounds` — unless it had to wait for a lease
-and its deadline cut that wait, which answers `deadline_passed` before the handler's rung runs
-(§"The service's connections"). A deadline already past is not malformed and answers `deadline_passed`
-(§"Degraded modes").
+future, or `bounds` — because it bounds every wait the handler makes, which must be bounded only by a
+value validation has accepted. It runs inside the dispatcher's accounting, so its `bounds` writes a `call`
+row as the handler's does. The rest of the rung — `prompt`, `limit`, `occasion` — runs in the handler
+before its embed and its lease, as `memory_search`'s whole rung does, since neither handler is handed a
+connection (§"The service's connections"). Both answer `bounds`, so the order is observable only in
+`data.field`. `bounds` is decided before any of the four deadline checks, so a request both malformed and
+late answers `bounds`, an exhausted pool included. A deadline already past is not malformed and answers
+`deadline_passed` (§"Degraded modes").
 
 **Primary-agent verbs (`amend`, `retire`):**
 
@@ -2358,13 +2405,13 @@ behaviour. Every such distinction gets its own code, or a declared field with a 
 | −32013 | `not_in_group` | an `absorb` uuid that is not an **actionable member** of this group — outside the group, already dispositioned, a member of a group that is still `pending` and so has delivered no version to act on, or (rung 6) still an undispositioned member that has left `tier='journal' AND active=1`, so a serve would record it `vacated`; also an empty `absorb` list | `{group_id, uuids}` — **uuids only**; no state, version or prose, so the error is not an existence oracle, and the rung-6 case discloses nothing new because that caller passed the receipt check. Recovery is `next_group`, which records the disposition or delivers the pending group (§"Validation precedence") |
 | −32014 | `bad_merge_target` | `merge` target is not in this group's persisted authorization set, or is no longer `tier='long_term' AND active=1` | `{group_id, uuid, reason}` with `reason ∈ not_authorized \| not_targetable`. `not_authorized` covers every uuid outside the authorization set **whether or not it exists**, deliberately, so the two cases are indistinguishable to the caller |
 | −32015 | `group_deferred` | a **write verb** names a group already `deferred` — it had been delivered `max_group_serves` times and was skipped for the rest of the run | `{group_id, serve_count}`. `next_group` never returns this: its loop marks the group `deferred` and moves on to the next candidate (§"Serving") |
-| −32020 | `store_busy` | the store was locked and the call could not proceed: `SQLITE_BUSY` still after the request's wait budget (5 s, §"Lifecycle" — one budget for the wait for the connection and SQLite's own), or any other retryable lock or stale-snapshot result — classified by SQLite's **primary** result code, since a WAL reader whose snapshot goes stale before it writes reports the *extended* `SQLITE_BUSY_SNAPSHOT`. Also answered, by the dispatcher, when the transaction primitive refuses before any statement runs: a wait for the writer's lock or a read-pool lease that reached the service's budget, or a writer a failed rollback closed while the request was queued on it — nothing ran, so the retryable answer is the true one | `{verb}` — the caller may retry; the design places no bound on attempts, because contention is transient and a refused call changed nothing. Where a *state machine* is built on top of this, as the consolidator client's takeover guard is, the bound belongs on successful outcomes rather than on attempts (§"Consolidation lifecycle"). Like every other error it echoes the resolved `session_id`: label resolution touches no table, so there is no store state in which a request has a label the response must withhold (§"`label_source` is derived, not stored"). **On the `knowledge_*` methods `verb` carries the wire method name rather than the bare operation** every other raise site passes, because their bare verbs collide with the memory store's: an unqualified `search` would leave a caller unable to tell which subsystem was locked. **A refusal the dispatcher makes carries the wire method name on every method**, since the dispatcher holds no other name for the call |
+| −32020 | `store_busy` | the store was locked and the call could not proceed: `SQLITE_BUSY` still after the request's wait budget (5 s, §"Lifecycle" — one budget for the wait for the connection and SQLite's own), or any other retryable lock or stale-snapshot result — classified by SQLite's **primary** result code, since a WAL reader whose snapshot goes stale before it writes reports the *extended* `SQLITE_BUSY_SNAPSHOT`. Also answered, by the dispatcher, when the transaction primitive refuses before any statement runs: a wait for the writer's lock or a read-pool lease that reached the service's budget, or a writer a failed rollback closed while the request was queued on it — nothing ran, so the retryable answer is the true one. **And answered to a `memory_search` or `memory_surface` whose rows the event writer had not claimed within the read's bound**, a caller's own deadline aside, or whose batch was refused the write lock at its own budget — nothing of the read is recorded (§"The service's connections") | `{verb}` — the caller may retry; the design places no bound on attempts, because contention is transient and a refused call changed nothing. Where a *state machine* is built on top of this, as the consolidator client's takeover guard is, the bound belongs on successful outcomes rather than on attempts (§"Consolidation lifecycle"). Like every other error it echoes the resolved `session_id`: label resolution touches no table, so there is no store state in which a request has a label the response must withhold (§"`label_source` is derived, not stored"). **On the `knowledge_*` methods `verb` carries the wire method name rather than the bare operation** every other raise site passes, because their bare verbs collide with the memory store's: an unqualified `search` would leave a caller unable to tell which subsystem was locked. **A refusal the dispatcher makes carries the wire method name on every method**, since the dispatcher holds no other name for the call |
 | −32021 | `index_failed` | embedding or index maintenance failed; nothing was written. Only the `index_write` stage runs inside a transaction — `prepare` raises the other three before `BEGIN` | `{stage}` with `stage ∈ budget \| assembly \| embed \| index_write` — the four ways an index write fails with nothing wrong in the caller's request: the token budget leaves no room for content at all, the preflight could not produce chunks satisfying its own arithmetic, the embedder failed or returned the wrong shape, or the store raised mid-transaction (`indexing.md` §"Implementation constraints") |
 | −32022 | `reindexing` | invariant 3's unavailable-until-complete window | `{since}` — the hook never reads the store on this, like every other failure (§"Degraded modes") |
 | −32023 | `bad_config` | **any of three sources**: a `meta` key missing, unparseable or out of range on open (`schema.md` §`meta`); a config-file failure — unparseable TOML, an unknown key, a wrong TOML type, or an effective value out of range (§"Configuration"); **or** a **derived** path — `store_dir` or `runtime_dir`, neither of which is a configuration key | `{source:'meta'\|'file'\|'derived', file, key, value, expected}` — `file` is the layer the offending key came from and is required for `source:'file'`, because with two layers "which file has the typo" is otherwise a hunt; it is absent for the other two sources, which have no file to name — the hook never reads the store on this, like every other failure |
 | −32024 | `schema_incompatible` | `meta.schema_version` above the supported range (`schema.md` §"Migration posture") | `{found, supported}`, where `supported` is the whole range rather than its maximum — a build that opens only one version and one that opens several must not send the same payload. A version inside the range but below `CURRENT_SCHEMA_VERSION` is not this error: it opens, and the service alone migrates it; below the range is `bad_config`, the row above. Distinct from `bad_config` on purpose: the value is well-formed and in no way corrupt, it simply describes a schema this binary does not know. Stable, so an operator or a newer client can branch on it. The hook never reads the store on this either. Echoes the resolved `session_id` like every other error, though the point is moot: the error is terminal for the client, so there is no later request to label |
 | −32025 | `store_unavailable` | a `knowledge_*` method met a driver or OS failure `core` deliberately lets travel out unnamed (`transactions.propagate`): a full disk, a revoked permission, a corpus database that will not open — **other than contention, which is `store_busy` on these methods as it is everywhere else**, since that is the one result a caller acts on differently | `{operation, cause}`. `cause` is **the driver's or the OS's own text** — the only payload field in this table carrying text from outside Zikaron, since it is not ours to reword, cannot be enumerated, and nothing invented at this boundary would say it better. A caller branches on the **code**; `cause` is for the person reading it. Unwrapped these reach `internal_error` with an empty payload, putting the only description in the service log. **Also the answer to a knowledge verb whose connection was opened after startup onto a `memory.db` that was replaced or is gone** (§"Lifecycle"); a memory or consolidator verb answers that `internal_error`, with a `service.log` line naming the drift |
-| −32026 | `deadline_passed` | a `memory_surface` carrying `deadline_at_ms` reached its caller's deadline, less the margin, before it could be answered (§"Degraded modes"): at one of its four check points, at a read-pool lease wait that deadline bounded, or when its retry's wait for the write lock was cut at it. Decided by which bound cut a wait, never by reading the clock a second time. A failure that is not contention keeps its own code past the deadline, so a defect is never masked as lateness | `{verb}`. Refused, not failed: the store is fine and the request was declined on its own terms. Terminal for that request and not retried, because the caller that set the deadline has gone. Nothing is committed — no `surface_call`, no `surface` row — so a push nobody read is never recorded as shown |
+| −32026 | `deadline_passed` | a `memory_surface` carrying `deadline_at_ms` reached its caller's deadline, less the margin, before it could be answered (§"Degraded modes"): at one of its four check points, at a read-pool lease wait that deadline bounded, or when its rows' wait in the event writer was cut at it before its batch claimed them. Decided by which bound cut a wait, never by reading the clock a second time. A failure that is not contention keeps its own code past the deadline, so a defect is never masked as lateness | `{verb}`. Refused, not failed: the store is fine and the request was declined on its own terms. Terminal for that request and not retried, because the caller that set the deadline has gone. Nothing is recorded — no `surface_call`, no `surface` row — so a push nobody read is never recorded as shown |
 | −32030 | `store_identity` | `health()` identity did not match the client's resolved store | `{expected, actual}` |
 | −32040 | `knowledge_base_unknown` | a `knowledge_*` method named a corpus the registry has no row for | `{name}` — the **normalized** spelling, since that is what the registry stores and what `list` reports |
 | −32041 | `knowledge_base_exists` | `knowledge_add` with a name already taken, or `knowledge_rename` to one. Never an upsert: silently reconfiguring a corpus underneath whoever created it is worse than a failed call (`knowledge-index.md` §8.4) | `{name}` |
@@ -2374,8 +2421,8 @@ behaviour. Every such distinction gets its own code, or a declared field with a 
 
 **A read has no `index_failed`, and that is deliberate rather than an omission.** The table's store-level codes
 cover the two failures a read can have an opinion about: contention is `store_busy` (retryable, and it covers
-the stale-snapshot case a read that also writes its instrumentation can hit), and an unreadable store is
-`bad_config`, `reindexing` or `schema_incompatible` at open. Any *other* driver-level failure during a read — a
+a write lock held past its rows' bound in the event writer), and an unreadable store is `bad_config`,
+`reindexing` or `schema_incompatible` at open. Any *other* driver-level failure during a read — a
 disk error, a killed connection, a corrupted page — is not a rejection of the request and gets **no Zikaron
 code**: it propagates and the service answers with a protocol-level internal error. Reusing `index_failed`
 would have been the tempting move and it is a lie in both halves of its contract, which names index
@@ -2426,8 +2473,9 @@ The five verbs above, as `memory_search`, `memory_fetch`, `memory_remember`, `me
   `instruction` for an agent's inside a session, which opens none; absent reads as `prompt`, so an older
   hook and a newer service keep pushing, and either is recorded on the `surface_call`. `deadline_at_ms` is the caller's
   own deadline as a wall-clock instant in milliseconds since the epoch, no more than `ddl.BUSY_TIMEOUT_MS`
-  ahead; past it, less a margin, the call answers `deadline_passed` and commits nothing (§"A push the agent
-  never saw is never recorded as shown"). Returns **formatted, ready-to-print text** so the hook
+  ahead; past it, less a margin, the call answers `deadline_passed` and records nothing (§"A push the agent
+  never saw is never recorded as shown"). The block is answered once its rows have committed. Returns
+  **formatted, ready-to-print text** so the hook
   stays dumb: the untrusted-reference-data preamble, the stated best-first order, and the `[superseded]`
   labels all come from the service. Format spec: `design/retrieval.md` §"Push output format". Distinct from
   `search` because it applies D12's budget and, per D23, no reranker. `limit` is the **output** budget only;

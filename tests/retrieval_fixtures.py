@@ -24,16 +24,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+import aiosqlite
+
 from tests.fake_encoder import FakeEncoder, vector_for
 from zikaron.core.config.resolution import EffectiveConfig, resolve
+from zikaron.core.events import Occasion
 from zikaron.core.indexing import writes
 from zikaron.core.indexing.chunking import PREFIX_SEPARATOR
 from zikaron.core.indexing.writes import IndexedCall, IndexingContext
 from zikaron.core.records import memory as records
 from zikaron.core.records.memory import CallParams, Rewrite
+from zikaron.core.retrieval import reads
 from zikaron.core.retrieval.reads import ReadCall
 from zikaron.core.retrieval.retrieve import RetrievalSettings
 from zikaron.core.store.store import Store
+from zikaron.core.store.transactions import in_one_transaction, propagate
 
 MAX_DEPTH: Final = 32
 
@@ -80,6 +85,49 @@ class Harness:
             settings=RetrievalSettings.from_config(self.config),
             encoder=self.encoder,
         )
+
+    async def commit_events(self, rows: Sequence[records.EventRow]) -> None:
+        """Commit a read's rows in one transaction on the store's writer, as a test's event writer.
+
+        The service's event writer is under test in its own modules; a read test needs only the rows
+        landing in the order they were returned.
+        """
+
+        async def work(db: aiosqlite.Connection) -> None:
+            for row in rows:
+                await records.insert_event(db, row)
+
+        await in_one_transaction(self.store.connection, work, failure=propagate)
+
+    async def surface(
+        self,
+        *,
+        prompt: str,
+        call: ReadCall,
+        limit: int = reads.LIMIT_DEFAULT,
+        occasion: Occasion = Occasion.PROMPT,
+    ) -> str:
+        """`reads.surface` over the store's pool, with its rows committed, as the service does."""
+        recorded = await reads.surface(
+            self.store.pool, prompt=prompt, call=call, limit=limit, occasion=occasion
+        )
+        await self.commit_events(recorded.events)
+        return recorded.value
+
+    async def search(
+        self,
+        *,
+        text: str,
+        call: ReadCall,
+        limit: int = reads.LIMIT_DEFAULT,
+        include_retired: bool = False,
+    ) -> tuple[reads.SearchHit, ...]:
+        """`reads.search` over the store's pool, with its row committed, as the service does."""
+        recorded = await reads.search(
+            self.store.pool, text=text, call=call, limit=limit, include_retired=include_retired
+        )
+        await self.commit_events(recorded.events)
+        return recorded.value
 
     async def write(self, *, gist: str, content: str, call_ctx: CallParams | None = None) -> str:
         """Write one memory through the real indexed write path and return its uuid."""

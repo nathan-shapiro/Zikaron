@@ -20,8 +20,8 @@ from tests.design_tables import (
 from zikaron.core.events import ClientKind
 from zikaron.core.store import ddl
 from zikaron.core.store.ddl import (
-    ACCESS_LOG_PRAGMAS,
     BUSY_TIMEOUT_MS,
+    EVENT_WRITER_PRAGMAS,
     FIXED_STATEMENTS,
     PRAGMAS,
     memory_vec_statement,
@@ -50,21 +50,19 @@ def test_the_three_pragmas_match_the_design_exactly(design_statements: list[str]
     assert [normalize_sql(p) for p in PRAGMAS] == design_pragmas
 
 
-def test_the_access_log_s_connection_differs_from_the_store_s_in_exactly_three_pragmas() -> None:
-    """The private connection is the store's set with three deliberate changes, and no others.
+def test_the_event_writer_s_connection_differs_from_the_store_s_in_exactly_two_pragmas() -> None:
+    """The private connection is the store's set with two deliberate changes, and no others.
 
-    Each of the three is a reason `schema.md` §"`call` is an access log" gives: the timeout at zero
-    so a caller waits for nothing, `synchronous = NORMAL` so the row is a WAL append rather than an
-    `fsync` on every response path, and `wal_autocheckpoint` at zero so a commit crossing the page
-    threshold does not run a checkpoint there either. A **fourth** difference arriving unremarked is
-    what this refuses: the connection would then diverge from the store's in a way nobody chose.
+    Each is a reason `ddl.EVENT_WRITER_PRAGMAS` gives: the timeout at zero so the transaction
+    primitive's own poll is the one wait, and `synchronous = NORMAL` so a batch is a WAL append
+    rather than an `fsync`. Its automatic checkpoint is the store's default on purpose, so a third
+    difference — that one or any other — arriving unremarked is what this refuses.
     """
-    assert set(ACCESS_LOG_PRAGMAS) - set(PRAGMAS) == {
+    assert set(EVENT_WRITER_PRAGMAS) - set(PRAGMAS) == {
         "PRAGMA busy_timeout = 0",
         "PRAGMA synchronous = NORMAL",
-        "PRAGMA wal_autocheckpoint = 0",
     }
-    assert set(PRAGMAS) - set(ACCESS_LOG_PRAGMAS) == {f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}"}
+    assert set(PRAGMAS) - set(EVENT_WRITER_PRAGMAS) == {f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}"}
 
 
 def test_every_fixed_statement_appears_in_the_design_in_the_same_order(

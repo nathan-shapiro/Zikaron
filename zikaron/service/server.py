@@ -34,12 +34,12 @@ from zikaron.service.context import InFlightRequest, ServiceContext
 from zikaron.service.dispatch_consolidation import CONSOLIDATOR_METHODS
 from zikaron.service.dispatch_knowledge import KNOWLEDGE_METHODS
 from zikaron.service.envelope import ResolvedEnvelope, parse_envelope, resolve
-from zikaron.service.methods import Access, Method
+from zikaron.service.methods import Access, Method, RecordedRead
 from zikaron.service.params import event_origin
 from zikaron.service.rpc import ProtocolErrorCode, RequestParseError, RpcRequest
 from zikaron.service.serialize import RpcResult
 
-METHODS: Mapping[str, Method] = {
+METHODS: Mapping[str, Method | RecordedRead] = {
     **dispatch.PRIMARY_METHODS,
     **CONSOLIDATOR_METHODS,
     **KNOWLEDGE_METHODS,
@@ -155,7 +155,7 @@ async def _compute_response_line(
         )
 
     dispatched = await _run_handler(ctx, request, envelope, method)
-    await ctx.access_log.record(
+    ctx.access_log.record(
         origin=event_origin(envelope),
         method=request.method,
         refused=dispatched.refused,
@@ -186,9 +186,10 @@ async def _connection(
 ) -> AsyncIterator[aiosqlite.Connection]:
     """The connection a method's handler runs on: a leased read connection, or the writer.
 
-    `deadline` is a read's alone: it bounds the lease and is carried on it for the read's retry, so
-    a read's budget runs from here and its embed spends it. A write's transactions each take the
-    budget afresh at their own `BEGIN`, after any embed, so the writer is handed out without one.
+    `deadline` is a read's alone: it bounds the lease and is carried on it for a handler that checks
+    it again (`knowledge_remind`), so a read's budget runs from here. A write's transactions each
+    take the budget afresh at their own `BEGIN`, after any embed, so the writer is handed out
+    without one. A recorded read gets neither, and is not dispatched through here.
     """
     if access is Access.READ:
         async with ctx.store.pool.lease(deadline) as db:
@@ -209,12 +210,21 @@ def _refusal(method: str, refused: TransactionRefused) -> ZikaronError:
 
 
 async def _invoke(
-    ctx: ServiceContext, request: RpcRequest, envelope: ResolvedEnvelope, method: Method
+    ctx: ServiceContext,
+    request: RpcRequest,
+    envelope: ResolvedEnvelope,
+    method: Method | RecordedRead,
 ) -> RpcResult:
-    """Note the request's receipt, read its deadline, obtain its connection, and run its handler."""
+    """Note the request's receipt, read its deadline, obtain its connection, and run its handler.
+
+    A recorded read obtains its own, for its read transaction alone, so it is handed the deadline
+    in its place.
+    """
     method.on_receipt(ctx, envelope, request.params)
     deadline = method.deadline(request.params)
     try:
+        if isinstance(method, RecordedRead):
+            return await method.handler(ctx, envelope, request.params, deadline)
         async with _connection(ctx, method.access, deadline) as db:
             return await method.handler(db, ctx, envelope, request.params)
     except TransactionRefused as refused:
@@ -227,7 +237,10 @@ async def _invoke(
 
 
 async def _run_handler(
-    ctx: ServiceContext, request: RpcRequest, envelope: ResolvedEnvelope, method: Method
+    ctx: ServiceContext,
+    request: RpcRequest,
+    envelope: ResolvedEnvelope,
+    method: Method | RecordedRead,
 ) -> _Dispatched:
     """One handler, all the way to the line that answers it and the figures the access log records.
 

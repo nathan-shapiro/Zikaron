@@ -36,7 +36,8 @@ from zikaron.core.knowledge import lifecycle, registry
 from zikaron.core.store import transactions
 from zikaron.knowledge.indexer import detach
 from zikaron.service.context import ServiceContext
-from zikaron.service.methods import Access
+from zikaron.service.methods import Access, Method
+from zikaron.service.serialize import RpcResult
 from zikaron.service.server import METHODS
 
 #: Long enough for an unblocked commit on an idle connection to land many times over, so a write
@@ -100,8 +101,9 @@ async def _arms_for(method: str, ctx: ServiceContext) -> tuple[dict[str, object]
 def test_the_method_table_classifies_every_method_as_the_design_does() -> None:
     """A method is a write if it can write `memory.db` other than the event rows it emits about
     itself, whatever its name suggests: `memory_fetch` mints receipts, and `knowledge_unlock`
-    writes only the corpus's own database. Held equal to the design's two sets, so a method cannot
-    arrive unclassified."""
+    writes only the corpus's own database. The two memory read verbs are recorded reads, leasing
+    their own connection and committing their events through the event writer. Held equal to the
+    design's three sets, so a method cannot arrive unclassified."""
     classified = {name: method.access for name, method in METHODS.items()}
     assert classified == {
         "memory_remember": Access.WRITE,
@@ -116,8 +118,8 @@ def test_the_method_table_classifies_every_method_as_the_design_does() -> None:
         "knowledge_add": Access.WRITE,
         "knowledge_rename": Access.WRITE,
         "knowledge_remove": Access.WRITE,
-        "memory_search": Access.READ,
-        "memory_surface": Access.READ,
+        "memory_search": Access.RECORDED_READ,
+        "memory_surface": Access.RECORDED_READ,
         "knowledge_search": Access.READ,
         "knowledge_list": Access.READ,
         "knowledge_status": Access.READ,
@@ -125,6 +127,17 @@ def test_the_method_table_classifies_every_method_as_the_design_does() -> None:
         "knowledge_unlock": Access.READ,
         "knowledge_remind": Access.READ,
     }
+
+
+def test_a_recorded_read_cannot_be_declared_as_a_connection_handler() -> None:
+    """A `Method` is handed a connection and a recorded read must not be, so the classification
+    and the entry's type cannot disagree."""
+
+    async def handler(*_args: object) -> RpcResult:
+        raise AssertionError
+
+    with pytest.raises(ValueError, match="RecordedRead"):
+        Method(handler, Access.RECORDED_READ)
 
 
 @pytest.mark.parametrize("method", _WRITES)
@@ -159,6 +172,7 @@ async def test_contention_on_fetch_and_retire_is_store_busy_not_internal_error(
             ("memory_fetch", {"uuids": [uuid]}),
             ("memory_retire", {"uuid": uuid, "version": version}),
         ]
+        await ctx.events.flushed()
         with external_writer(ctx.store.path) as writer:
             writer.hold()
             for method, params in cases:
