@@ -23,6 +23,13 @@ _CHECK_SCRIPT: Final = _ROOT / "check.sh"
 _MATRIX_SCRIPT: Final = _ROOT / "check-matrix.sh"
 _STANDARDS: Final = _ROOT / "design" / "coding-standards.md"
 _README: Final = _ROOT / "README.md"
+_DISTRIBUTION: Final = _ROOT / "design" / "distribution.md"
+
+#: Every document that states the tested set; a reader picks whichever one they opened.
+_VERSION_DOCUMENTS: Final = (_STANDARDS, _README, _DISTRIBUTION)
+
+#: Every document that gives the `uv tool install` command.
+_INSTALL_DOCUMENTS: Final = (_README, _DISTRIBUTION)
 
 #: A `--cov=zikaron/<package>` flag as `check.sh` spells it.
 _COV_FLAG: Final = re.compile(r"--cov=zikaron/([A-Za-z_]+)")
@@ -33,8 +40,7 @@ _STATED_FLOOR: Final = re.compile(r"The floor is \*\*(\d+)%\*\*")
 #: The version list as `check-matrix.sh` spells it, in the one array that drives the loop.
 _MATRIX_MINORS: Final = re.compile(r"^minors=\(([^)]*)\)", re.MULTILINE)
 
-#: The tested set as prose states it, in the one sentence each of `coding-standards.md` and
-#: `README.md` uses. Both are checked, because a reader picks whichever document they opened.
+#: The tested set as prose states it, in the one sentence each of `_VERSION_DOCUMENTS` uses.
 #:
 #: Each version is matched as a dotted pair rather than as a run of digits, dots and commas: the
 #: looser form has to be non-greedy to avoid swallowing the sentence's final full stop, and then it
@@ -103,19 +109,43 @@ def _stated_versions(document: Path) -> list[str]:
 
 
 def test_the_matrix_runs_exactly_the_versions_the_prose_calls_tested() -> None:
-    """Three statements of one list — the script, the standards, the README — and a reader trusts
-    whichever they happened to open. Which versions are tested is also what "supported" means, so
-    a version quietly dropped from the script would narrow a promise made in two documents."""
+    """One list, stated by the script and by each document, and a reader trusts whichever they
+    happened to open. Which versions are tested is also what "supported" means, so a version
+    quietly dropped from the script would narrow a promise every one of them makes."""
     running = _matrix_versions()
-    assert running == _stated_versions(_STANDARDS)
-    assert running == _stated_versions(_README)
+    for document in _VERSION_DOCUMENTS:
+        assert running == _stated_versions(document), document.name
 
 
 def test_the_version_discovery_can_actually_see_a_version() -> None:
-    """Both oracles above compare parsed lists, so two empty parses would agree and pass."""
+    """The oracle above compares parsed lists, so two empty parses would agree and pass."""
     assert "3.12" in _matrix_versions()
-    assert "3.12" in _stated_versions(_STANDARDS)
-    assert "3.12" in _stated_versions(_README)
+    for document in _VERSION_DOCUMENTS:
+        assert "3.12" in _stated_versions(document), document.name
+
+
+def _fenced_uv_installs(document: Path) -> list[str]:
+    """Every `uv tool install` line inside a fenced code block of `document`."""
+    commands: list[str] = []
+    inside = False
+    for line in document.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("```"):
+            inside = not inside
+        elif inside and line.lstrip().startswith("uv tool install "):
+            commands.append(line.strip())
+    return commands
+
+
+def test_every_documented_uv_install_names_the_newest_tested_version() -> None:
+    """Without `--python`, uv builds a tool on the newest CPython it can download, and it ignores
+    the upper bound of `requires-python`, so the documented command is the one place the interpreter
+    is chosen (`design/distribution.md` §2). Read from the matrix, so a version added there fails
+    here until the command names it."""
+    newest = max(_matrix_versions(), key=lambda minor: tuple(int(n) for n in minor.split(".")))
+    for document in _INSTALL_DOCUMENTS:
+        commands = _fenced_uv_installs(document)
+        assert commands, f"{document.name} documents no `uv tool install` command"
+        assert [c for c in commands if f"--python {newest} " not in c] == [], document.name
 
 
 def test_the_floor_the_standards_state_is_the_one_the_packaging_requires() -> None:

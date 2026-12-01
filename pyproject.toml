@@ -8,7 +8,7 @@ name = "zikaron"
 # cannot open a store an earlier one wrote says so in its number. Every other change is a patch, a
 # changed installed artifact included; a release that needs an existing install refreshed says so
 # in its release note. `design/distribution.md` §"The version scheme" is normative.
-version = "0.4.4"
+version = "0.4.5.dev0"
 # What a package index renders as the one-line summary, so it must name both stores: the memory
 # store, for what was learned by working here, and the knowledge index, for what the project already
 # wrote down. The guards, which ship on request, are the README's to describe.
@@ -25,7 +25,10 @@ license-files = ["LICENSE"]
 # 3.12+. A cap is deliberately absent — it makes a resolver backsolve to older, possibly broken
 # releases of everything else instead of failing with a clear message about the interpreter, and a
 # version this package has not been tested against is better installed and exercised than silently
-# refused. Which versions *are* tested is a separate statement, made by `check-matrix.sh`.
+# refused. Which versions *are* tested is a separate statement, made by `check-matrix.sh`. A cap
+# would not even keep a uv user off an unsupported version: uv ignores the upper bound, measured
+# installing a `<3.15` wheel onto 3.15 (`research/python-315-install-probe.md` §4). The documented
+# command's `--python` does that instead (`design/distribution.md` §2).
 requires-python = ">=3.12"
 dependencies = [
     "aiosqlite==0.22.1",
