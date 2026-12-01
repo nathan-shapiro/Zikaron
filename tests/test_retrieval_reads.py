@@ -11,8 +11,9 @@ key order compared against `EVENT_SPECS`. Excluding the setup's kinds by name wa
 and it is the arrangement in which an unexpected extra event goes unnoticed.
 
 Contention and driver failures are provoked for real rather than injected: a second connection
-commits mid-call to make the read's own snapshot stale, and dropping the `event` table produces a
-driver error that is genuinely not contention. Neither needs a fabricated exception.
+commits and holds the write lock mid-read, which a read that writes nothing does not notice, and
+dropping a table the read queries produces a driver error that is genuinely not contention.
+Neither needs a fabricated exception.
 """
 
 import re
@@ -39,7 +40,6 @@ from zikaron.core.records.memory import Tier
 from zikaron.core.retrieval import block, reads
 from zikaron.core.retrieval.ranking import PoolRow, RankedMemory
 from zikaron.core.retrieval.retrieve import retrieve as real_retrieve
-from zikaron.core.store.deadline import Deadline
 
 _TERM: Final = "PGHOST"
 _PROMPT: Final = "why do the integration tests need PGHOST"
@@ -72,9 +72,7 @@ async def test_an_empty_store_prints_nothing_but_still_records_the_call(tmp_path
     dense probe is trivially covered and 0 *is* the true eligible total.
     """
     async with fx.harness(tmp_path) as harness:
-        printed = await reads.surface(
-            harness.store.connection, prompt=_PROMPT, call=harness.read_call()
-        )
+        printed = await harness.surface(prompt=_PROMPT, call=harness.read_call())
         assert printed == ""
 
         events = await harness.events()
@@ -98,9 +96,7 @@ async def test_the_block_carries_the_frame_the_order_and_whole_uuids(tmp_path: P
         uuid = await harness.write(gist=f"integration tests need {_TERM}", content="set it in CI")
         await harness.clear_events()
 
-        printed = await reads.surface(
-            harness.store.connection, prompt=_PROMPT, call=harness.read_call()
-        )
+        printed = await harness.surface(prompt=_PROMPT, call=harness.read_call())
 
         assert printed.startswith(block.HEADER)
         assert printed.endswith(block.FOOTER + "\n")
@@ -119,7 +115,7 @@ async def test_surface_writes_its_call_row_before_its_per_memory_rows(tmp_path: 
         second = await harness.write(gist=f"{_TERM} note", content="mentions it once")
         await harness.clear_events()
 
-        await reads.surface(harness.store.connection, prompt=_PROMPT, call=harness.read_call())
+        await harness.surface(prompt=_PROMPT, call=harness.read_call())
 
         events = await harness.events()
         assert [kind for kind, _, _ in events] == [
@@ -144,8 +140,8 @@ async def test_every_event_the_read_path_writes_carries_a_non_null_session_label
     where the only row is the `surface_call` and there is no memory row to carry it instead."""
     async with fx.harness(tmp_path) as harness:
         call = harness.read_call(call_ctx=fx.ctx(session_id="zk-minted", op_id="op-42"))
-        await reads.surface(harness.store.connection, prompt=_PROMPT, call=call)
-        await reads.search(harness.store.connection, text=_PROMPT, call=call)
+        await harness.surface(prompt=_PROMPT, call=call)
+        await harness.search(text=_PROMPT, call=call)
 
         envelopes = await harness.envelopes()
         assert envelopes
@@ -162,7 +158,7 @@ async def test_search_returns_the_seven_fields_the_tool_surface_states(tmp_path:
         await harness.clear_events()
         before = await _receipt_count(harness)
 
-        hits = await reads.search(harness.store.connection, text=_PROMPT, call=harness.read_call())
+        hits = await harness.search(text=_PROMPT, call=harness.read_call())
 
         assert [hit.uuid for hit in hits] == [uuid]
         assert hits[0].gist == f"{_TERM} matters"
@@ -184,9 +180,7 @@ async def test_search_records_its_own_kind_with_the_uuids_it_returned(tmp_path: 
         uuid = await harness.write(gist=f"{_TERM} matters", content="in CI only")
         await harness.clear_events()
 
-        await reads.search(
-            harness.store.connection, text=_PROMPT, call=harness.read_call(), include_retired=True
-        )
+        await harness.search(text=_PROMPT, call=harness.read_call(), include_retired=True)
 
         events = await harness.events()
         assert [kind for kind, _, _ in events] == [EventKind.SEARCH]
@@ -209,9 +203,7 @@ async def test_search_records_a_cut_set_and_its_count_agrees_with_the_uuids(
             await harness.write(gist=f"{_TERM} note {index}", content=f"detail {index}")
         await harness.clear_events()
 
-        hits = await reads.search(
-            harness.store.connection, text=_PROMPT, call=harness.read_call(), limit=2
-        )
+        hits = await harness.search(text=_PROMPT, call=harness.read_call(), limit=2)
 
         detail = (await harness.events())[0][2]
         assert len(hits) == 2
@@ -258,9 +250,7 @@ async def test_a_superseded_row_surfaces_demoted_and_behind_its_replacement(
         await harness.retire(old, superseded_by=new)
         await harness.clear_events()
 
-        printed = await reads.surface(
-            harness.store.connection, prompt=_PROMPT, call=harness.read_call()
-        )
+        printed = await harness.surface(prompt=_PROMPT, call=harness.read_call())
 
         assert printed.index(new) < printed.index(old)
         assert f"[{old}] (superseded by {new})" in printed
@@ -294,9 +284,7 @@ async def test_n_demoted_counts_the_returned_set_and_not_the_pool(tmp_path: Path
         await harness.retire(old, superseded_by=new)
         await harness.clear_events()
 
-        printed = await reads.surface(
-            harness.store.connection, prompt=_PROMPT, call=harness.read_call(), limit=1
-        )
+        printed = await harness.surface(prompt=_PROMPT, call=harness.read_call(), limit=1)
 
         assert _numbered_lines(printed) == [f"1. [{new}] new {_TERM} advice"]
         events = await harness.events()
@@ -318,12 +306,10 @@ async def test_a_retired_outright_row_is_excluded_by_default_and_demoted_under_i
         await harness.clear_events()
         call = harness.read_call()
 
-        default = await reads.search(harness.store.connection, text=_PROMPT, call=call)
+        default = await harness.search(text=_PROMPT, call=call)
         assert [hit.uuid for hit in default] == [live]
 
-        widened = await reads.search(
-            harness.store.connection, text=_PROMPT, call=call, include_retired=True
-        )
+        widened = await harness.search(text=_PROMPT, call=call, include_retired=True)
         assert sorted(hit.uuid for hit in widened) == sorted([live, gone])
         assert next(hit for hit in widened if hit.uuid == gone).state is RowState.RETIRED
         assert next(hit.uuid for hit in widened) == live, "history does not outrank the present"
@@ -347,7 +333,7 @@ async def test_one_memory_never_occupies_two_of_five_slots(tmp_path: Path) -> No
         assert int(next(iter(counted))[0]) == len(paragraphs)
         await harness.clear_events()
 
-        hits = await reads.search(harness.store.connection, text=_PROMPT, call=harness.read_call())
+        hits = await harness.search(text=_PROMPT, call=harness.read_call())
 
         assert [hit.uuid for hit in hits] == [chunked]
         events = await harness.events()
@@ -365,7 +351,7 @@ async def test_the_dense_arm_reports_a_cut_when_the_store_holds_more_than_the_de
             await harness.write(gist=f"{_TERM} note {index}", content=f"detail {index}")
         await harness.clear_events()
 
-        await reads.surface(harness.store.connection, prompt=_PROMPT, call=harness.read_call())
+        await harness.surface(prompt=_PROMPT, call=harness.read_call())
 
         detail = (await harness.events())[0][2]
         assert detail["fusion_depth"] == 2
@@ -386,7 +372,7 @@ async def test_the_recorded_reason_is_derivable_from_the_recorded_depth(
         for index in range(4):
             await harness.write(gist=f"{_TERM} note {index}", content=f"detail {index}")
         await harness.clear_events()
-        await reads.surface(harness.store.connection, prompt=_PROMPT, call=harness.read_call())
+        await harness.surface(prompt=_PROMPT, call=harness.read_call())
 
         detail = (await harness.events())[0][2]
         depth = detail[f"{arm}_depth_reached"]
@@ -409,9 +395,7 @@ async def test_a_query_with_no_surviving_terms_skips_the_lexical_arm_and_says_so
         uuid = await harness.write(gist=f"{_TERM} matters", content="in CI only")
         await harness.clear_events()
 
-        printed = await reads.surface(
-            harness.store.connection, prompt="?!?", call=harness.read_call()
-        )
+        printed = await harness.surface(prompt="?!?", call=harness.read_call())
 
         assert uuid in printed
         detail = (await harness.events())[0][2]
@@ -431,7 +415,7 @@ async def test_an_over_length_prompt_is_truncated_and_recorded(tmp_path: Path) -
         await harness.clear_events()
         prompt = " ".join(f"w{index}" for index in range(20))
 
-        await reads.surface(harness.store.connection, prompt=prompt, call=harness.read_call())
+        await harness.surface(prompt=prompt, call=harness.read_call())
 
         detail = (await harness.events())[0][2]
         assert detail["query_truncated"] is True
@@ -446,9 +430,7 @@ async def test_a_limit_outside_its_bounds_is_refused(tmp_path: Path, limit: int)
     fact about today's call sites, not a property of this function."""
     async with fx.harness(tmp_path) as harness:
         with pytest.raises(ZikaronError) as raised:
-            await reads.search(
-                harness.store.connection, text=_PROMPT, call=harness.read_call(), limit=limit
-            )
+            await harness.search(text=_PROMPT, call=harness.read_call(), limit=limit)
         assert raised.value.code is ErrorCode.BOUNDS
         assert raised.value.data["field"] == "limit"
         assert (await harness.events()) == [], "a rejected read writes nothing at all"
@@ -458,9 +440,7 @@ async def test_a_limit_outside_its_bounds_is_refused(tmp_path: Path, limit: int)
 async def test_the_bounds_themselves_are_accepted(tmp_path: Path, limit: int) -> None:
     async with fx.harness(tmp_path) as harness:
         await harness.write(gist=f"{_TERM} matters", content="in CI only")
-        hits = await reads.search(
-            harness.store.connection, text=_PROMPT, call=harness.read_call(), limit=limit
-        )
+        hits = await harness.search(text=_PROMPT, call=harness.read_call(), limit=limit)
         assert len(hits) == 1
 
 
@@ -470,9 +450,7 @@ async def test_the_limit_cuts_the_returned_set_and_the_event_agrees(tmp_path: Pa
             await harness.write(gist=f"{_TERM} note {index}", content=f"detail {index}")
         await harness.clear_events()
 
-        printed = await reads.surface(
-            harness.store.connection, prompt=_PROMPT, call=harness.read_call(), limit=2
-        )
+        printed = await harness.surface(prompt=_PROMPT, call=harness.read_call(), limit=2)
 
         assert len(_numbered_lines(printed)) == 2
         events = await harness.events()
@@ -487,46 +465,51 @@ async def test_two_identical_calls_produce_byte_identical_output(tmp_path: Path)
         for index in range(4):
             await harness.write(gist=f"{_TERM} note {index}", content=f"detail {index}")
         call = harness.read_call()
-        first = await reads.surface(harness.store.connection, prompt=_PROMPT, call=call)
-        second = await reads.surface(harness.store.connection, prompt=_PROMPT, call=call)
+        first = await harness.surface(prompt=_PROMPT, call=call)
+        second = await harness.surface(prompt=_PROMPT, call=call)
         assert first == second
         assert first != ""
 
 
-async def test_a_read_staled_by_a_commit_elsewhere_succeeds_on_its_one_retry(
+async def test_a_read_writes_nothing_so_a_commit_or_a_held_lock_elsewhere_refuses_nothing(
     tmp_path: Path,
 ) -> None:
-    """One read is one transaction, so writing the instrumentation is a WAL snapshot upgrade — and a
-    write committed elsewhere mid-call refuses it at once, without the busy handler running. The
-    read retries once, from `BEGIN IMMEDIATE`, which cannot be staled, and answers.
+    """The read writes nothing (`retrieval.md` §"One read is one transaction"), so there is no
+    snapshot upgrade for a commit elsewhere to refuse, and a write lock held across the whole read
+    leaves it nothing to wait for: it reads once and returns its rows uncommitted.
 
-    Provoked for real and ordered by construction rather than raced: the other connection's commit
-    is driven from inside the first attempt, after the arms have taken their snapshot and before
-    the event insert. On a read-pool connection, which is where a read runs.
+    Provoked for real and ordered by construction rather than raced: the other connection takes the
+    write lock and commits a row from inside the read, after the arms have taken their snapshot,
+    and takes the lock again before the read's transaction ends.
     """
     async with fx.harness(tmp_path) as harness:
         await harness.write(gist=f"{_TERM} matters", content="in CI only")
         attempts = 0
         async with aiosqlite.connect(harness.store.path) as other:
 
-            async def commit_elsewhere_first(*args: object, **kwargs: object) -> object:
+            async def commit_elsewhere_then_hold(*args: object, **kwargs: object) -> object:
                 nonlocal attempts
                 attempts += 1
                 retrieved = await real_retrieve(*args, **kwargs)  # type: ignore[arg-type]
-                if attempts == 1:
-                    await other.execute("BEGIN IMMEDIATE")
-                    await other.execute(
-                        "INSERT INTO meta (key, value) VALUES ('probe', 'other writer')"
-                    )
-                    await other.commit()
+                await other.execute("BEGIN IMMEDIATE")
+                await other.execute("INSERT INTO meta (key, value) VALUES ('probe', 'other')")
+                await other.commit()
+                await other.execute("BEGIN IMMEDIATE")
                 return retrieved
 
             with pytest.MonkeyPatch.context() as patch:
-                patch.setattr(reads, "retrieve", commit_elsewhere_first)
-                async with harness.store.pool.lease(Deadline.budget()) as reader:
-                    text = await reads.surface(reader, prompt=_PROMPT, call=harness.read_call())
-        assert text
-        assert attempts == 2
+                patch.setattr(reads, "retrieve", commit_elsewhere_then_hold)
+                recorded = await reads.surface(
+                    harness.store.pool, prompt=_PROMPT, call=harness.read_call()
+                )
+            await other.rollback()
+        assert recorded.value
+        assert attempts == 1
+        assert [row.detail.kind for row in recorded.events] == [
+            EventKind.SURFACE_CALL,
+            EventKind.SURFACE,
+        ]
+        assert [kind for kind, _, _ in await harness.events()] == ["remember"]
 
 
 async def test_a_driver_failure_that_is_not_contention_has_no_zikaron_code(
@@ -536,16 +519,16 @@ async def test_a_driver_failure_that_is_not_contention_has_no_zikaron_code(
     rolled-back write, and a read performs neither, so anything but contention propagates as itself
     and the service answers with a protocol-level internal error.
 
-    A real driver failure rather than a fabricated one: with the `event` table gone, the
-    instrumentation insert raises `no such table`, which carries no contention result code.
+    A real driver failure rather than a fabricated one: with the lexical arm's table gone, the
+    read's own query raises `no such table`, which carries no contention result code.
     """
     async with fx.harness(tmp_path) as harness:
         await harness.write(gist=f"{_TERM} matters", content="in CI only")
-        await harness.store.connection.execute("DROP TABLE event")
+        await harness.store.connection.execute("DROP TABLE memory_fts")
         await harness.store.connection.commit()
 
-        with pytest.raises(aiosqlite.OperationalError, match="event"):
-            await reads.surface(harness.store.connection, prompt=_PROMPT, call=harness.read_call())
+        with pytest.raises(aiosqlite.OperationalError, match="memory_fts"):
+            await reads.surface(harness.store.pool, prompt=_PROMPT, call=harness.read_call())
 
 
 def _pool_row(uuid: str, *, active: bool = True, superseded_by: str | None = None) -> RankedMemory:

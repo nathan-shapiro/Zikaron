@@ -13,6 +13,7 @@ from tests.service_fixtures import envelope, open_context
 from zikaron.core.errors import ErrorCode, ZikaronError
 from zikaron.core.indexing.chunking import PREFIX_SEPARATOR
 from zikaron.core.indexing.encoder import BackgroundLoadedEncoder, Encoder
+from zikaron.core.store.deadline import Deadline
 from zikaron.service import dispatch
 from zikaron.service.dispatch import ConflictResult, VersionResult
 
@@ -217,7 +218,7 @@ async def test_retire_on_a_stale_version_returns_a_conflict_shape(tmp_path: Path
 
 async def test_search_on_an_empty_store_returns_an_empty_list(tmp_path: Path) -> None:
     async with open_context(tmp_path) as ctx:
-        result = await dispatch.search(ctx.store.connection, ctx, envelope(), {"query": "nothing"})
+        result = await dispatch.search(ctx, envelope(), {"query": "nothing"}, Deadline.budget())
         assert result.hits == ()
 
 
@@ -230,7 +231,7 @@ async def test_search_finds_a_written_memory(tmp_path: Path) -> None:
             {"gist": "protobuf codegen fails", "content": "the staging cluster silently drops it"},
         )
         result = await dispatch.search(
-            ctx.store.connection, ctx, envelope(), {"query": "protobuf codegen"}
+            ctx, envelope(), {"query": "protobuf codegen"}, Deadline.budget()
         )
         assert any(hit.hit.uuid == written.uuid for hit in result.hits)
 
@@ -244,7 +245,7 @@ async def test_search_json_shape_matches_the_tool_surfaces_seven_fields(tmp_path
             {"gist": "protobuf codegen fails", "content": "the staging cluster silently drops it"},
         )
         result = await dispatch.search(
-            ctx.store.connection, ctx, envelope(), {"query": "protobuf codegen"}
+            ctx, envelope(), {"query": "protobuf codegen"}, Deadline.budget()
         )
         assert result.hits
         assert set(result.hits[0].as_json()) == {
@@ -261,13 +262,13 @@ async def test_search_json_shape_matches_the_tool_surfaces_seven_fields(tmp_path
 async def test_search_rejects_a_limit_outside_bounds(tmp_path: Path) -> None:
     async with open_context(tmp_path) as ctx:
         with pytest.raises(ZikaronError) as excinfo:
-            await dispatch.search(ctx.store.connection, ctx, envelope(), {"query": "x", "limit": 0})
+            await dispatch.search(ctx, envelope(), {"query": "x", "limit": 0}, Deadline.budget())
         assert excinfo.value.code is ErrorCode.BOUNDS
 
 
 async def test_surface_on_an_empty_store_returns_empty_text(tmp_path: Path) -> None:
     async with open_context(tmp_path) as ctx:
-        result = await dispatch.surface(ctx.store.connection, ctx, envelope(), {"prompt": "hi"})
+        result = await dispatch.surface(ctx, envelope(), {"prompt": "hi"}, Deadline.budget())
         assert result.text == ""
 
 
@@ -284,7 +285,7 @@ async def test_surface_records_its_occasion(
 ) -> None:
     """A hook older than the parameter sends none, and is read as a prompt's push."""
     async with open_context(tmp_path) as ctx:
-        await dispatch.surface(ctx.store.connection, ctx, envelope(), {"prompt": "hi", **params})
+        await dispatch.surface(ctx, envelope(), {"prompt": "hi", **params}, Deadline.budget())
         cursor = await ctx.store.connection.execute(
             "SELECT json_extract(detail, '$.occasion') FROM event WHERE kind = 'surface_call'"
         )
@@ -298,7 +299,7 @@ async def test_surface_refuses_an_occasion_it_does_not_know(
     async with open_context(tmp_path) as ctx:
         with pytest.raises(ZikaronError) as excinfo:
             await dispatch.surface(
-                ctx.store.connection, ctx, envelope(), {"prompt": "hi", "occasion": occasion}
+                ctx, envelope(), {"prompt": "hi", "occasion": occasion}, Deadline.budget()
             )
         assert excinfo.value.code is ErrorCode.BOUNDS
 
@@ -312,7 +313,7 @@ async def test_surface_returns_a_rendered_block_for_a_matching_prompt(tmp_path: 
             {"gist": "protobuf codegen fails", "content": "the staging cluster silently drops it"},
         )
         result = await dispatch.surface(
-            ctx.store.connection, ctx, envelope(), {"prompt": "protobuf codegen"}
+            ctx, envelope(), {"prompt": "protobuf codegen"}, Deadline.budget()
         )
         assert written.uuid in result.text
 

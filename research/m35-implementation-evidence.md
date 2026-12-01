@@ -84,6 +84,53 @@ of the 2,000, rather than at a percentile of them, since a push lost to the race
 shown that nobody saw and 20 ms is 1% of the hook's 2 s. Re-measure it if the host's disk or load
 changes character.
 
+### M44: from the event writer's claim, and the margin at 300 ms
+
+    .venv/bin/python -P experiments/m35_commit_path_margin.py <scratch-dir> <snapshot-dir> \
+        --pushes 300 --burst 100 --rounds 12
+
+M44 moved the last deadline check into the event writer's batch: once it holds the write lock, it
+claims every push still in time (`architecture.md` §"A push the agent never saw is never recorded as
+shown"). The path is now the batch's inserts, its `COMMIT` with any checkpoint inside it, waking every
+push it committed, encoding, the socket and the hook's wake. The service stamps each batch's claim,
+its inserts' return and its transaction's return, with the `op_id` of every push it claimed; each
+client stamps `recv` with its own. The source was a `VACUUM INTO` snapshot of LeibaTrader's store
+(408 memories, 40,249 events). Each run sent 300 pushes one at a time, then 12 rounds of 100 at once
+from as many threads. A batch counts as checkpointing when the WAL's salt changed before the batch
+after next. Every run checkpointed: 6 sequential batches and 9–12 burst batches. The host has 12
+cores, and its load is the 1-minute figure at each run's start.
+
+**The first build inserted a batch's rows one `execute` at a time**, and the burst's largest path
+was 297–490 ms. Claim to commit took up to 272 ms of it, which is one crossing to the driver's thread
+per row, about six hundred in a full batch. So a batch inserts in one `executemany`
+(`memory.insert_events`), and every run below is on that build.
+
+| run | load | sequential max | burst p50 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|
+| 3 | 3.1 | 15.2 | 2.7 | 11.8 | 19.8 | 20.2 |
+| 4 | 6.7 | 15.2 | 2.7 | 13.9 | 21.2 | 23.0 |
+| 5 | 9.4 | 15.2 | 2.6 | 15.0 | 24.1 | 51.0 |
+| 9 | 9.1 | 15.2 | 2.6 | 14.3 | 22.7 | 59.7 |
+| 10 | 8.3 | 14.9 | 2.8 | 13.8 | 49.7 | 85.2 |
+| 6 | 9.0 | 29.9 | 11.5 | 107.1 | 144.1 | 194.2 |
+| 7 | 15.0 | 27.6 | 11.2 | 113.0 | 260.4 | 264.4 |
+| 8 | 16.6 | 31.5 | 12.5 | 113.3 | 170.3 | 195.1 |
+
+All figures are milliseconds, claim to `recv`. Runs 6–8 overlapped other work on the host, which
+took its load to 15–17 on 12 cores. Every sequential maximum is a checkpointing batch's `COMMIT`,
+and no burst maximum is a checkpointing batch's, run 7's 264.4 ms — the largest path measured —
+included. In
+runs 9 and 10 the burst's maxima split as inserts 53 and 70 ms, `COMMIT` 15 ms, and commit-to-`recv`
+4 and 11 ms. In runs 6–8, claim-to-commit reached 138–211 ms and commit-to-`recv` 63–91 ms.
+
+**The margin is 300 ms** (operator, 2026-11-30): above every path measured, the oversubscribed runs
+included, which is 15% of the hook's 2 s and 30% of `knowledge_remind`'s 1 s. The options weighed were
+100 ms, above every run at load ≤ 10; a claim after the inserts, which would take the inserts out of
+the path but not the oversubscribed wake; and keeping 20 ms, which bursts exceed at their p99. Its
+cost is the push that would have answered between 1.7 s and 1.98 s, which is now refused
+`deadline_passed`. The race it closes costs a count: a push recorded as shown that the hook had
+already given up on.
+
 ## The two figures with no decision attached (`spikes/m35_warm_and_footprint.py`)
 
     python spikes/m35_warm_and_footprint.py <scratch-dir> <seeded-project-dir>   # from outside the repository

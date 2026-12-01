@@ -29,6 +29,7 @@ from zikaron.core.retrieval.retrieve import RetrievalSettings
 from zikaron.core.store.store import Store
 from zikaron.core.version import package_version
 from zikaron.service.access_log import AccessLog
+from zikaron.service.event_writer import EventWriter
 from zikaron.service.reminders import ReminderTimes
 from zikaron.service.spawned_builds import SpawnedBuilds
 
@@ -125,9 +126,13 @@ class ServiceContext:
     consolidation: ConsolidationSettings
     supersession_max_depth: int
     activity: ActivityTracker
-    #: The `call` event's writer, on a connection of its own. Required rather than defaulted: a
-    #: default would let a context be built with the seam's instrumentation silently off, which is
-    #: the state this milestone exists to end. A stopped `AccessLog` is the explicit way to say so.
+    #: The writer of every row the service commits outside a mutation, on a connection of its own:
+    #: the memory read verbs' events and the access log's. Required: no memory read verb can answer
+    #: without it.
+    events: EventWriter
+    #: The `call` event's builder, posting to `events`. Required rather than defaulted: a default
+    #: would let a context be built with the seam's instrumentation silently off. A stopped
+    #: `AccessLog` is the explicit way to say so.
     access_log: AccessLog
     #: The deferred load behind `encoder`, when there is one, for a holder that must react to a
     #: load or identity failure rather than wait to trip over it. `None` whenever `encoder` is
@@ -248,11 +253,11 @@ class ServiceContext:
         except BaseException:
             loading.release()
             raise
-        access_log: AccessLog | None = None
+        events: EventWriter | None = None
         try:
             # After the store, and after its migration: the one opener that may move the schema has
             # just run, so this connection never meets a `CHECK` that would refuse its rows.
-            access_log = await AccessLog.open(store.path)
+            events = await EventWriter.open(store.path)
             index = IndexingContext.for_store(store, config, encoder)
             return cls(
                 store=store,
@@ -264,10 +269,11 @@ class ServiceContext:
                 consolidation=ConsolidationSettings.from_config(config),
                 supersession_max_depth=config.get_int("supersession_max_depth"),
                 activity=ActivityTracker(last_activity=time.monotonic()),
-                access_log=access_log,
+                events=events,
+                access_log=AccessLog(events),
             )
         except BaseException:
-            await _close_after_failed_startup(store, access_log)
+            await _close_after_failed_startup(store, events)
             raise
 
     @staticmethod
@@ -306,19 +312,21 @@ class ServiceContext:
         return await Store.create(store_directory, config, artifact), artifact, None
 
     async def close(self) -> None:
-        """Close both connections this context holds. Safe to call once.
+        """Stop the event writer, then close the store. Safe to call once.
 
-        The store's close is in a `finally`, so a failure closing the access log cannot leave it
-        open: `aiosqlite`'s worker thread is non-daemon, and an abandoned store keeps the
-        interpreter alive with nothing printed (`coding-standards.md` §6).
+        The writer first, as `architecture.md` §"Idle self-stop" orders it: it commits what is still
+        queued, then closes its own connection. The store's close is in a `finally`, so a failure
+        stopping the writer cannot leave the store open: `aiosqlite`'s worker thread is non-daemon,
+        and an abandoned store keeps the interpreter alive with nothing printed
+        (`coding-standards.md` §6).
         """
         try:
-            await self.access_log.close()
+            await self.events.close()
         finally:
             await self.store.close()
 
 
-async def _close_after_failed_startup(store: Store, access_log: AccessLog | None) -> None:
+async def _close_after_failed_startup(store: Store, events: EventWriter | None) -> None:
     """Close whatever `assemble` had already opened, without displacing the failure that got here.
 
     The construction failure is what a caller needs to diagnose; a close failure on top of it is a
@@ -328,12 +336,12 @@ async def _close_after_failed_startup(store: Store, access_log: AccessLog | None
     finishes without itself re-raising.
     """
     logger = logging.getLogger("zikaron.service")
-    if access_log is not None:
+    if events is not None:
         try:
-            await access_log.close()
+            await events.close()
         except BaseException:
             logger.exception(
-                "failed to close the access log while handling an earlier startup failure"
+                "failed to close the event writer while handling an earlier startup failure"
             )
     try:
         await store.close()

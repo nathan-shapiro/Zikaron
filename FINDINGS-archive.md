@@ -4146,6 +4146,9 @@ of this file) and it is worth re-running whenever either directory grows.
 | `research/m40-eval-sonnet5-issue-sets.md` | for the evaluation's larger stage as an issue-triage test: Opus 4.5/4.6, Sonnet 4.6/5/5.5 cutoffs and retirement floors (Sonnet 4.6's sources disagree), the five candidates screened against each, Warp's ~230 qualifying issue→PR pairs and why no 150–500-file module catches most fixes, and the confounds — bot diagnoses, cause-stating bodies, flag-promotion fixes |
 | `research/knowledge-index-issue-triage.md` | M40's Warp evaluation written for readers outside the project: code knowledge against grep alone over 16 open issues × 3 rounds, 34 correct against 27 (one-sided sign test p 0.11), the cost on medium issues and its carried-context mechanism, with 10144's trajectories and answers verbatim, 11262 as the cost case and one generated document |
 | `reviews/knowledge-index-issue-triage-review.md` | that note's review, ten rounds to APPROVED: a model check called "by hand", the two Claude-written fixes, the search reminder and the grep route to the documents disclosed, and every count re-derived from the transcripts |
+| `research/hook-concurrency-2026-11-30.md` | for M44, 30–100 agents on one store: the write lock as the queue, the cheap levers that did not help, the prototype's 79 → 140 pushes a second, and the build against the shipped service at 136 against 78 with every row kept |
+| `reviews/m44-event-writer-review.md` | the M44 brief, reviewed to APPROVED: the claim that gives an item one owner, the event writer on a connection of its own, the margin's re-measure and its escalation line |
+| `reviews/m44-event-writer-build-review.md` | the M44 build, reviewed to APPROVED: a 3.14 deprecation, timing tests rebuilt to wait on events rather than windows, `close` under one budget, a row's JSON built with the row |
 
 ## M25, and the last three pre-knowledge-index milestones (moved out of FINDINGS 2026-09-20)
 
@@ -7817,6 +7820,18 @@ A narrow allow rule stands under auto mode and reaches a subagent's calls, measu
    request, as `0.4.4`. **`~/Memory` runs the worktree's `.venv` since that check** (operator,
    2026-11-29), installed with `--force`, so the worktree stays until the merge; then re-install
    `~/Memory` from this tree's `.venv` with `--force`.
+
+## The Python 3.15 install fix as built (moved out of FINDINGS 2026-11-30, once it landed through PR #42 as `90d12ab`)
+
+Moved byte-for-byte; "this file" inside it means `FINDINGS.md`. No release was cut for it
+(operator, 2026-11-30: *"Nothing urgent to release"*); the tree stayed at `0.4.5.dev0`.
+
+**Open as PR #42 (`python-315-install`), no release bump: the Python 3.15 install failure**
+(operator, 2026-11-30). `onnxruntime` publishes no `cp315` wheel, uv picks 3.15 when no `--python` is given,
+and uv ignores `requires-python`'s upper bound (`research/python-315-install-probe.md`). D36 is
+amended: the documented command names `--python 3.14` as the newest of the supported 3.12–3.14,
+and `tests/test_check_gate.py` ties it, and every document listing the tested versions, to
+`check-matrix.sh`'s `minors`. The owed half is §"Owed work"'s 3.15 entry.
 
 ## The milestone recap FINDINGS carried until 2026-11-23 (moved verbatim)
 

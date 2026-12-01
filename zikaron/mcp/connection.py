@@ -57,14 +57,14 @@ _MAX_ATTEMPTS = 2
 #: own `_CONNECT_TIMEOUT_SECONDS` (1.0 s) — correct for *establishing* the connection, wrong for
 #: every ordinary request afterward. The service gives each transaction one wait budget,
 #: `ddl.BUSY_TIMEOUT_MS` (5 s), for its wait for the connection and for SQLite's write lock
-#: together, and a read one budget for its lease and its retry (`architecture.md` §"The service's
-#: connections"), so a contended call resolves — into a success or a `store_busy` — within that
-#: budget plus its own work; planning scales with the journal, and its callers pass their own
-#: timeout. A request timeout left at 1 s would cut that wait off first, misreporting a
-#: slow-but-successful (or a slow-but-honestly-`store_busy`) response as `AmbiguousMutationError`
-#: instead. Comfortably above the 5 s ceiling, with margin for scheduling jitter. The one call it
-#: does not cover is a knowledge write whose two transactions each wait nearly the whole budget and
-#: then both succeed.
+#: together, and a memory read one budget, from after its embed, for its lease and its event rows'
+#: claim (`architecture.md` §"The service's connections"), so a contended call resolves — into a
+#: success or a `store_busy` — within that budget plus its own work; planning scales with the
+#: journal, and its callers pass their own timeout. A request timeout left at 1 s would cut that
+#: wait off first, misreporting a slow-but-successful (or a slow-but-honestly-`store_busy`)
+#: response as `AmbiguousMutationError` instead. Comfortably above the 5 s ceiling, with margin for
+#: scheduling jitter. The one call it does not cover is a knowledge write whose two transactions
+#: each wait nearly the whole budget and then both succeed.
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 

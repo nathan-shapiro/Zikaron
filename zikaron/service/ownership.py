@@ -27,10 +27,11 @@ from zikaron.service import paths, security
 ANOTHER_SERVICE_EXIT_STATUS: Final = os.EX_TEMPFAIL
 
 #: How long a starting service waits for the lock. A holder that is shutting down lets go once it
-#: has closed its store — its `shut_down` is bounded by its own deadline, and the close after it is
-#: short; one still holding it after that is serving or starting the store, and waiting longer
-#: would only keep this process resident.
-PREDECESSOR_WAIT_SECONDS: Final = 10.0
+#: has closed its store — its `shut_down` is bounded by its own deadline, and the close after it by
+#: one write-lock budget more, the event writer committing what was posted; one still holding it
+#: after both is serving or starting the store, and waiting longer would only keep this process
+#: resident.
+PREDECESSOR_WAIT_SECONDS: Final = 15.0
 
 _POLL_INTERVAL_SECONDS: Final = 0.05
 

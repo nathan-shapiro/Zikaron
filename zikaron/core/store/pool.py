@@ -2,12 +2,13 @@
 
 `architecture.md` §"The service's connections" and `retrieval.md` §"One read is one transaction" are
 normative. A read runs on a connection of its own so that it never queues behind the writer's lock:
-WAL gives it a snapshot while a write is open. The lease covers a request's whole handler, not one
-transaction, because the knowledge reads run several transactions with corpus opens between them.
+WAL gives it a snapshot while a write is open. A knowledge read's lease covers its whole handler,
+because it runs several transactions with corpus opens between them; a memory read's covers its one
+read transaction, taken after its embed and returned before its event rows wait for the write lock.
 
-**The wait for a lease shares the request's one budget.** `lease` waits no later than the request's
-deadline, and the deadline travels with the leased handle (`lease_deadline`), so a read's retry
-polls for the write lock only for what the lease wait left.
+**The wait for a lease shares the request's one bound.** `lease` waits no later than the request's
+deadline, and the deadline travels with the leased handle (`lease_deadline`) for a handler that
+checks it again.
 """
 
 import asyncio
@@ -20,11 +21,12 @@ import aiosqlite
 from zikaron.core.store.deadline import Deadline
 from zikaron.core.store.holders import LockWaitExpired, hold, holder_of
 
-#: How many read connections one store's service opens at most. The case it covers is a cold model
-#: load, when every read that arrives embeds its query while holding its lease and waits on the one
-#: load: one request in flight from each concurrent client of a store — the push hook, the primary
-#: MCP server, a consolidator, and a typed command. A second session's reads during the same load
-#: wait for a lease within their budget.
+#: How many read connections one store's service opens at most. Sized for one request in flight
+#: from each concurrent client of a store — the push hook, the primary MCP server, a consolidator,
+#: and a typed command — across a cold model load, now a case of the knowledge reads alone, which
+#: embed inside their lease. Not larger, because more concurrent reads measured slower each: a
+#: memory read's transaction took 10.5, 38 and 84 ms as 4, 8 and 16 ran at once
+#: (`research/hook-concurrency-2026-11-30.md` §5).
 POOL_SIZE: Final = 4
 
 #: Opens one read connection onto the store — its pragmas applied, `sqlite-vec` loaded, and the

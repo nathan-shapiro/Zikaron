@@ -57,14 +57,38 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 ## Current state — resume here
 
 **M0–M43, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #39 as
-`43d34fc`, and since then the planner's allow rule with the escaped document name, a fix, through
-PR #41 as `ec8c844`. Each milestone's record is in `FINDINGS-archive.md` — from M40 on, §"M<N> as
-built", and the fix's in §"The planner's allow rule as built" — and its brief in
-`design/build-plan.md`; the Warp evaluation's results are in `research/m40-evaluation.md` §4–§6.
+`43d34fc`, and since then two fixes: the planner's allow rule with the escaped document name,
+through PR #41 as `ec8c844`, and the Python 3.15 install (D36's `--python 3.14`), through PR #42
+as `90d12ab`. Each milestone's record is in `FINDINGS-archive.md` — from M40 on, §"M<N> as
+built", and the fixes' in §"The planner's allow rule as built" and §"The Python 3.15 install fix
+as built" — and its brief in `design/build-plan.md`; the Warp evaluation's results are in
+`research/m40-evaluation.md` §4–§6.
+
+**In progress: M44, reads that write nothing and events committed in batches** — under 30–100
+agents on one store a push leased one of 4 pool connections across its embed and wrote its own
+events, so nearly every read was refused and retried and the access log dropped rows. Now
+`memory_search` and `memory_surface` embed before their lease, read in a transaction that writes
+nothing, and hand their rows to one event writer that commits many requests' rows a batch, the
+answer waiting for its batch (`design/build-plan.md` §M44;
+`research/hook-concurrency-2026-11-30.md`).
+**Built in the worktree `~/Zikaron-m44-build`** (branch `m44-event-writer`, its own `.venv`; its
+`experiments/` copies are the current ones), the brief and the build each reviewed to APPROVED
+(`reviews/m44-event-writer-review.md`, `reviews/m44-event-writer-build-review.md`). Decided in the
+build: `DEADLINE_MARGIN_MS` 20 → 300 (operator, 2026-11-30), above every claim-to-`recv` path
+measured (`research/m35-implementation-evidence.md` §"M44"). Measured: at 100 concurrent pushes
+136 a second against the shipped 78, with every row in the store (note §7). Lands through its pull
+request as `0.4.5` (operator, 2026-12-01: released sooner than later). Owed after the merge:
+`.venv/bin/pip install -e . --no-deps` here, so the five projects on this `.venv` report `0.4.5`
+(their installed artifacts are unchanged); once `v0.4.5` is tagged, the next change moves the tree
+to `0.4.6.dev0` and that install is repeated; and on the VM, `experiments/hook_concurrency.py`,
+`hook_concurrency_phases.py`, the note's §6 query, `experiments/m35_commit_path_margin.py` against
+a `VACUUM INTO` copy of that store — the margin was set on a 12-core host, and a VM of another
+character either returns time to every push or shows the margin short — and the size of
+`memory.db-wal` at the busiest, since a WAL restarts only when no reader is inside it.
 
 **Release.** `0.4.4` is released (tag `v0.4.4` on `ec8c844`, 2026-11-29), a patch carrying the
-planner's allow rule; the tree carries `0.4.5.dev0`. A minor bump means a `meta.schema_version`
-bump and nothing else (D36, `design/distribution.md` §3).
+planner's allow rule; M44's pull request sets `0.4.5`, to be tagged on its merge. A minor bump
+means a `meta.schema_version` bump and nothing else (D36, `design/distribution.md` §3).
 
 **Owed, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic through
 `/feedback`.
@@ -72,13 +96,6 @@ bump and nothing else (D36, `design/distribution.md` §3).
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
 2026-10-13), and chosen from §"Owed work". **Next: the next milestone, chosen from there with the
 operator.**
-
-**Open as PR #42 (`python-315-install`), no release bump: the Python 3.15 install failure**
-(operator, 2026-11-30). `onnxruntime` publishes no `cp315` wheel, uv picks 3.15 when no `--python` is given,
-and uv ignores `requires-python`'s upper bound (`research/python-315-install-probe.md`). D36 is
-amended: the documented command names `--python 3.14` as the newest of the supported 3.12–3.14,
-and `tests/test_check_gate.py` ties it, and every document listing the tested versions, to
-`check-matrix.sh`'s `minors`. The owed half is §"Owed work"'s 3.15 entry.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and
@@ -148,6 +165,11 @@ Nothing here is scoped; each entry says what it is, the fix proposed and what to
 An owed item goes here the moment it is identified. The detail behind each is in
 `FINDINGS-archive.md` §"FINDINGS as it stood before the 2026-10-22 trim" and the notes named.
 
+- **18 `ResourceWarning`s on 3.13 and 3.14**, an unclosed `sqlite3` connection collected during
+  `tests/test_error_codes.py`, so attributed to `tests/design_tables.py:349`, which opens none; on
+  `main` too (`check-matrix.3.14.log`, 2026-11-29). The test alone does not reproduce it, so the
+  leak is an earlier test's. Next: the full suite on `.venv-matrix/3.14` with `-X tracemalloc=25
+  -W always::ResourceWarning`, whose traceback names the allocation; the fix is closing it there.
 - **Python 3.15**, once `uv pip compile pyproject.toml --python-version 3.15` resolves, which
   waits on an `onnxruntime` `cp315` wheel (upstream gives no date, and the 3.14 lag was 121 days;
   `research/python-315-onnxruntime.md`). Then add 3.15 to `minors` and CI and run the matrix;

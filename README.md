@@ -1020,10 +1020,11 @@ rules let it read, and is released and swept the same way; deleting `.zikaron/` 
 
 **What `service.log` tells you about a service that stopped, or stopped answering.** A clean stop
 writes one `stopping: reason=…` line: `idle`, `store_replaced`, `socket_lost` (its socket file was
-removed, so nothing could reach it), `encoder_failed`, or `sigterm` / `sigint` when it was asked to
-stop. A start that found another service already holding the store writes `not starting:
-reason=another_service` and exits, leaving that one to serve it. A request still running after the
-30 s idle poll is logged as
+removed, so nothing could reach it), `encoder_failed`, `event_writer_failed` (the task that records
+pushes, searches and the access log ended; the line before it says why), or `sigterm` / `sigint`
+when it was asked to stop. A start that found another service already holding the store writes
+`not starting: reason=another_service` and exits, leaving that one to serve it. A request still
+running after the 30 s idle poll is logged as
 `long request: method=… session=… age=…` on every poll until it ends — `session=unresolved` if it
 never got that far. Two signals write a dump without stopping the service: `kill -USR2 <pid>` writes
 the requests in flight and every asyncio task's stack, and `kill -USR1 <pid>` writes every thread's
@@ -1086,7 +1087,7 @@ symptoms it cannot see.
 | "Agents not available for crew stages: zikaron-consolidator" | a profile that still carries kiro's `toolsSettings.crew.availableAgents` restricts which agents spawn: add `zikaron-consolidator`, `zikaron-documenter` and `zikaron-code-orchestrator` there yourself. The installer adds them only on a profile that also carries `allowedTools` beside `permissions`, the shape `kiro-cli agent create` writes, and leaves `toolsSettings` alone on any other |
 | consolidation seems stuck | ask to consolidate again — that takes the run over |
 | the service will not start | `.zikaron/service.log`; a change to a **hard** store-coupled key (`embed_model`, `embed_dim`) is the usual cause. A soft one never refuses **over what is already stored** — but any key set outside its range refuses at startup, whatever its coupling |
-| the service is running but stops answering | `.zikaron/service.log`'s last `long request:` lines name the request it is stuck in; `kill -USR2 <pid>` adds the requests in flight and every task's stack, and `kill -USR1 <pid>` every thread's stack if the loop itself is blocked (`pgrep -af '[z]ikaron.service.main'` gives the pid). A `memory_plan_groups` or `memory_next_group` under five minutes is a plan, not a wedge. `hook.log` says which kind it is: **`transport`** on every push, though the socket connects, is a blocked loop; **`deadline_passed`** — or `unanswered`, when the answer lost the race to the hook's deadline — on every push with **no `call` rows** behind them in the event table is a request holding the store's writer, and the same run **with** `call` rows is every read connection taken; **`unanswered`** alone is a push whose own request hangs. One kind looks healthy in `hook.log`: pushes succeed while every write answers `store_busy` after about five seconds — the writer's lock held with nothing running — and the `long request:` line names that one too |
+| the service is running but stops answering | `.zikaron/service.log`'s last `long request:` lines name the request it is stuck in; `kill -USR2 <pid>` adds the requests in flight and every task's stack, and `kill -USR1 <pid>` every thread's stack if the loop itself is blocked (`pgrep -af '[z]ikaron.service.main'` gives the pid). A `memory_plan_groups` or `memory_next_group` under five minutes is a plan, not a wedge. `hook.log` says which kind it is: **`transport`** on every push, though the socket connects, is a blocked loop; **`deadline_passed`** — or `unanswered`, when the answer lost the race to the hook's deadline — on every push while writes answer `store_busy` is a request or another process holding the store's write lock, and the same run while writes succeed is every read connection taken; **`unanswered`** alone is a push whose own request hangs. One kind looks healthy in `hook.log`: pushes succeed while every write answers `store_busy` after about five seconds — the writer's lock held with nothing running — and the `long request:` line names that one too |
 | Zikaron's tools are listed but arrive name-only, or the agent's first calls are refused for argument shape | Claude Code: an install predating `alwaysLoad`, which `zikaron doctor` reports. Upgrade Zikaron where the project was installed from and re-run the installer there; the entry upgrades in place and needs no `--force` |
 | a hook command "not found" | the config names a different virtualenv than the one you installed from; re-run the installer with `--force` |
 | a memory looks half-written when injected | an over-long gist; see the note below |

@@ -165,12 +165,13 @@ def _self_stopping_tasks(
     Kept apart from the signal wait because the difference decides who unlinks the socket: each of
     these unlinks before closing the server, to close the connect-during-exit race window, so `run`
     must not unlink after one of them has fired. Returning them as a list, rather than letting
-    `run` name each one, is also what keeps this set open to a third condition without another
+    `run` name each one, is also what keeps this set open to another condition without another
     branch appearing in the wait.
 
     The load watch is created only when there is a deferred load to watch. A store this process
     created has already waited for its model, so a failure there was raised during assembly and
-    this process never reached the point of serving anything.
+    this process never reached the point of serving anything. The event writer's watch is always
+    created: the writer's task is the context's, and this is what stops the service if it ends.
     """
     tasks: list[asyncio.Task[object]] = [
         asyncio.create_task(
@@ -181,7 +182,8 @@ def _self_stopping_tasks(
                 original_store_inode=original_store_inode,
                 still_here=hold.still_here,
             )
-        )
+        ),
+        asyncio.create_task(lifecycle.stop_on_event_writer_failure(ctx, server, sock_path)),
     ]
     if ctx.encoder_load is not None:
         tasks.append(
@@ -210,21 +212,22 @@ async def run(sock_path: Path, store_dir: Path) -> None:
     otherwise exits, rather than opening the store beside it and binding over its socket.
 
     Every exit path converges on the same cleanup: whichever finishes first of `idle_self_stop`'s
-    poll loop, the watch on a deferred model load, or a `SIGTERM`/`SIGINT` handler, and
-    `server.shut_down()` is what actually closes the listener and every connection it can observe,
-    under one bounded deadline. The load watch exists only when the encoder was still loading when
-    the socket was bound, which is the open path; a store this process created has already waited
-    for its model and has nothing left to watch. **`asyncio.Server.serve_forever()` is deliberately
-    never called at all** — `asyncio.start_unix_server` (inside
-    `serve()`) already accepts and dispatches connections the instant it returns, with no separate
-    "start serving" call needed; `serve_forever()` is only a convenience wrapper for blocking until
-    cancelled, and using it as this function's own third thing-to-wait-on created a real bug:
-    cancelling it makes `asyncio.Server` itself call `close()` and await its **own**
-    `wait_closed()` before re-raising, which is a second, independent wait for exactly the same
-    connections `RunningServer.shut_down()` exists to drain — and that second wait ran *first*,
-    deadlocking against an idle open connection before this function's own draining logic ever got
-    a chance to run. Waiting only on `idle_task` and `signal_wait`, and calling `server.shut_down()`
-    directly, removes the competing wait entirely rather than trying to sequence around it.
+    poll loop, the watch on a deferred model load, the watch on the event writer's task, or a
+    `SIGTERM`/`SIGINT` handler, and `server.shut_down()` is what actually closes the listener and
+    every connection it can observe, under one bounded deadline. The load watch exists only when
+    the encoder was still loading when the socket was bound, which is the open path; a store this
+    process created has already waited for its model and has nothing left to watch.
+    **`asyncio.Server.serve_forever()` is deliberately never called at all** —
+    `asyncio.start_unix_server` (inside `serve()`) already accepts and dispatches connections the
+    instant it returns, with no separate "start serving" call needed; `serve_forever()` is only a
+    convenience wrapper for blocking until cancelled, and using it as this function's own third
+    thing-to-wait-on created a real bug: cancelling it makes `asyncio.Server` itself call `close()`
+    and await its **own** `wait_closed()` before re-raising, which is a second, independent wait for
+    exactly the same connections `RunningServer.shut_down()` exists to drain — and that second wait
+    ran *first*, deadlocking against an idle open connection before this function's own draining
+    logic ever got a chance to run. Waiting only on the self-stopping tasks and `signal_wait`, and
+    calling `server.shut_down()` directly, removes the competing wait entirely rather than trying to
+    sequence around it.
 
     The socket is unlinked at most once — by whichever self-stopping task fired (each unlinks
     *before* closing the server, to close the connect-during-exit race window, per their own

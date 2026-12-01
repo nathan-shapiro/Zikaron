@@ -51,12 +51,11 @@ from zikaron.core.retrieval.reads import search as core_search
 from zikaron.core.retrieval.reads import surface as core_surface
 from zikaron.core.store import ddl
 from zikaron.core.store.deadline import Deadline, now_ms
-from zikaron.core.store.pool import lease_deadline
 from zikaron.core.write import tools as write_tools
 from zikaron.core.write.tools import Conflict, WriteCall
 from zikaron.service.context import ServiceContext
 from zikaron.service.envelope import ResolvedEnvelope
-from zikaron.service.methods import Access, Method
+from zikaron.service.methods import Access, Method, RecordedRead
 from zikaron.service.params import (
     call_params,
     optional_str,
@@ -150,25 +149,25 @@ def _write_call(ctx: ServiceContext, envelope: ResolvedEnvelope) -> WriteCall:
     )
 
 
-def _read_call(
-    db: aiosqlite.Connection, ctx: ServiceContext, envelope: ResolvedEnvelope
-) -> ReadCall:
+def _read_call(ctx: ServiceContext, envelope: ResolvedEnvelope, deadline: Deadline) -> ReadCall:
     return ReadCall(
         ctx=call_params(envelope, max_depth=ctx.supersession_max_depth),
         settings=ctx.retrieval,
         encoder=ctx.encoder,
-        deadline=lease_deadline(db),
+        deadline=deadline,
     )
 
 
 #: How far ahead of a hook's own deadline the service stops trying to answer it. It covers the path
-#: from the check before `COMMIT` to the hook's `recv` returning — the `COMMIT` and its WAL `fsync`,
-#: the worker-to-loop handoff, the `call` row attempt, encoding, the socket and the hook's wake —
-#: because an answer recorded inside the deadline and arriving after it is a push or a reminder
-#: recorded as shown that nobody saw. Set above the largest such path
-#: `experiments/m35_commit_path_margin.py` measured under the host's working load, rather than at a
-#: percentile of it; `research/m35-implementation-evidence.md` has the distribution.
-DEADLINE_MARGIN_MS: Final = 20
+#: from the event writer's claiming check to the hook's `recv` returning — the batch's inserts, its
+#: `COMMIT` with any checkpoint inside it, waking every requester the batch committed, encoding, the
+#: socket and the hook's wake — because an answer recorded inside the deadline and arriving after it
+#: is a push or a reminder recorded as shown that nobody saw; a reminder's path has no commit and is
+#: shorter. Set above the largest such path `experiments/m35_commit_path_margin.py` measured under
+#: bursts of a hundred concurrent pushes, an oversubscribed host included, rather than at a
+#: percentile of it; `research/m35-implementation-evidence.md` has the distribution and the
+#: decision.
+DEADLINE_MARGIN_MS: Final = 300
 
 
 def caller_deadline(params: dict[str, object]) -> Deadline:
@@ -307,20 +306,24 @@ class SearchResult(RpcResult):
 
 
 async def search(
-    db: aiosqlite.Connection,
     ctx: ServiceContext,
     envelope: ResolvedEnvelope,
     params: dict[str, object],
+    deadline: Deadline,
 ) -> SearchResult:
-    """`memory_search(query, limit?, include_retired?) -> [SearchHit, ...]` — a bare list."""
-    hits = await core_search(
-        db,
+    """`memory_search(query, limit?, include_retired?) -> [SearchHit, ...]` — a bare list.
+
+    Answered once its `search` row has committed, so a hit the agent sees is a search the log has.
+    """
+    recorded = await core_search(
+        ctx.store.pool,
         text=require_str(params, "query"),
-        call=_read_call(db, ctx, envelope),
+        call=_read_call(ctx, envelope, deadline),
         limit=require_int(params, "limit", default=5),
         include_retired=require_bool(params, "include_retired", default=False),
     )
-    return SearchResult(hits=tuple(SearchHitJson(hit) for hit in hits))
+    await ctx.events.write(recorded.events, deadline=recorded.bound, verb="search")
+    return SearchResult(hits=tuple(SearchHitJson(hit) for hit in recorded.value))
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,24 +337,27 @@ class SurfaceResult(RpcResult):
 
 
 async def surface(
-    db: aiosqlite.Connection,
     ctx: ServiceContext,
     envelope: ResolvedEnvelope,
     params: dict[str, object],
+    deadline: Deadline,
 ) -> SurfaceResult:
     """`memory_surface(prompt, limit?, deadline_at_ms?, occasion?) -> {text}` — the push path's
     block. `occasion` absent is a prompt's, so a hook older than it pushes as it always did.
 
-    `deadline_at_ms` is read by the dispatcher, through `caller_deadline`, before this runs.
+    `deadline_at_ms` is read by the dispatcher, through `caller_deadline`, before this runs. The
+    block is answered once its rows have committed, so a block the agent sees is a push the log
+    counts as shown (`architecture.md` §"A push the agent never saw is never recorded as shown").
     """
-    text = await core_surface(
-        db,
+    recorded = await core_surface(
+        ctx.store.pool,
         prompt=require_str(params, "prompt"),
-        call=_read_call(db, ctx, envelope),
+        call=_read_call(ctx, envelope, deadline),
         limit=require_int(params, "limit", default=5),
         occasion=_occasion(params),
     )
-    return SurfaceResult(text=text)
+    await ctx.events.write(recorded.events, deadline=recorded.bound, verb="surface")
+    return SurfaceResult(text=recorded.value)
 
 
 def _occasion(params: dict[str, object]) -> Occasion:
@@ -412,13 +418,11 @@ async def fetch(
 #: contributes the other five and `dispatch_knowledge.py` the knowledge ones; `server.py`
 #: merges all **three** tables and adds `health` separately, since
 #: `health` takes no envelope and so does not fit this table's own shape.
-PRIMARY_METHODS: dict[str, Method] = {
+PRIMARY_METHODS: dict[str, Method | RecordedRead] = {
     "memory_remember": Method(remember, Access.WRITE),
     "memory_amend": Method(amend, Access.WRITE),
     "memory_retire": Method(retire, Access.WRITE),
-    "memory_search": Method(search, Access.READ),
-    "memory_surface": Method(
-        surface, Access.READ, deadline=caller_deadline, on_receipt=_open_the_turn
-    ),
+    "memory_search": RecordedRead(search),
+    "memory_surface": RecordedRead(surface, deadline=caller_deadline, on_receipt=_open_the_turn),
     "memory_fetch": Method(fetch, Access.WRITE),
 }

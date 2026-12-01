@@ -237,54 +237,44 @@ exist" — false in the one case where the arm had actually returned everything.
 rather than the label: the arm probes for one more than it keeps, so the surplus is observed instead of
 assumed. The fields, their precedence and their null semantics are in `schema.md` §"The `event` log, per kind".
 
-### One read is one transaction, and the instrumentation is inside it
+### One read is one transaction that writes nothing, and its events commit after it
 `chunk_count` has to be read "inside the same read transaction as the probe" or a concurrent write moves the
 denominator under the coverage comparison — stated above, and it forces the shape of the whole call rather
-than of one statement. So: **both arms, the `chunk_count` read, the pool row load and the event rows are one
-SQLite transaction.** Two consequences worth stating, because each is otherwise a place two implementations
-diverge.
+than of one statement. So: **both arms, the `chunk_count` read and the pool row load are one SQLite
+transaction, and it writes nothing.** The read's event rows are built from that transaction's results and
+committed afterwards by the service's event writer (`architecture.md` §"The service's connections"). Four
+consequences worth stating, because each is otherwise a place two implementations diverge.
 
-- **The events are inside it.** Not because invariant 10 requires it — that invariant is about mutations, and
-  a read has none — but because the arm diagnostics describe *this* snapshot, and a separately committed event
-  could report a depth against a store that had already moved. It also means a read has exactly one outcome:
-  either the caller gets rows and the log gets its `surface_call`, or neither happens.
-- **The cost is a real one, and a read pays it once before it is paid for.** A read runs on a connection of
-  its own, leased from the service's read pool (`architecture.md` §"The service's connections"), in a
-  deferred transaction. A read that writes is a WAL snapshot upgrade, and SQLite runs the busy handler for a
-  write-lock request only from a connection with no transaction open — which a read that has probed is not.
-  So the upgrade is refused at once, without waiting, both when another connection **holds** the write lock
-  (primary `SQLITE_BUSY`) — the service's own writer in a `remember`, `fetch` or consolidator transaction,
-  another process's commit in progress — and when one **committed** since the read's snapshot
-  (`SQLITE_BUSY_SNAPSHOT`). The alternative, taking the write lock up front for every read, trades a rare
-  retry for serializing every read behind every writer.
-- **So a `search` or `surface` refused for contention, by either code, is retried once, from `BEGIN
-  IMMEDIATE`.** A deferred retry would meet a held lock exactly as the first attempt did, and a writer's
-  transaction routinely outlasts a read pass. Opened `IMMEDIATE`, the retry asks for the lock before it
-  reads, so it waits for the writer and can then be neither staled nor refused. The refused attempt rolled
-  back, events included, so the retry is idempotent. Only a refused retry answers `−32020 store_busy`, which
-  `architecture.md` §Errors defines to cover both cases and a caller may retry; on the push path the hook
-  logs it to `hook.log` and relays it to the model rather than retrying. The cost is serializing retried
-  reads behind the writer and behind each other while a writer is active — each retry holds the write lock
-  for its pass — bounded by the pool's size times one read pass. The retry is the service's because the
-  hook makes one attempt and never a second (`architecture.md` §"Degraded modes"), so a push refused here
-  would otherwise be a skipped injection.
-- **A read has one wait budget**, `ddl.BUSY_TIMEOUT_MS` from its dispatch, covering its wait for a pool
-  lease and its retry's wait together: the retry polls for the write lock only for what the lease wait and
-  the query's embed left (`architecture.md` §"The service's connections"). So an embed that outlasts the
-  budget — a cold model load — leaves the retry no wait,
-  where a write's budget starts at its own `BEGIN`, after its embed. A `surface` carrying `deadline_at_ms`
-  takes the budget from its caller's deadline instead, less the margin, and past it answers
-  `deadline_passed` and commits nothing (`architecture.md` §"A push the agent never saw is never recorded as
-  shown").
+- **The events describe the snapshot, and commit after it.** They are built inside the read, from its own
+  results, so the arm diagnostics describe *this* snapshot whenever the rows land; invariant 10 is about
+  mutations, and a read has none to share a transaction with. A read still has exactly one outcome: the caller
+  gets rows only once the log holds its `surface_call` or `search`, and a read refused before that records
+  nothing (`architecture.md` §"A push the agent never saw is never recorded as shown").
+- **Nothing refuses the read itself.** A read that also wrote would be a WAL snapshot upgrade, which SQLite
+  refuses at once whenever another connection holds the write lock or has committed since the read's
+  snapshot — under a hundred concurrent pushes, nearly always (`research/hook-concurrency-2026-11-30.md`). A
+  deferred transaction that only reads is refused for neither, so there is no retry. A read SQLite still
+  refuses as contention answers `−32020 store_busy`, a `surface` carrying a deadline included, since nothing
+  waited for a deadline to cut; on the push path the hook logs it to `hook.log` and relays it to the model
+  rather than retrying (`architecture.md` §"Degraded modes").
+- **What waits is the rows, not the read.** A `search` or `surface` embeds its query, leases a pool connection
+  for its read transaction alone, releases it, and only then hands its rows to the event writer, which commits
+  many requests' rows in one transaction and answers each requester once its batch commits. So a read holds
+  no lease while it waits on the model or on the write lock.
+- **A read has one bound.** A caller's own deadline — a `surface`'s `deadline_at_ms`, less the margin — bounds
+  its lease wait and its rows' wait together. Without one, the service's budget does, started after the
+  embed, as a write's starts at its own `BEGIN`: an embed that outlasts the budget, a cold model load, leaves
+  the read a whole budget for the lease and the lock. Past its caller's deadline a read answers
+  `deadline_passed` and records nothing.
 
-**The retrieval core itself neither begins nor commits.** `search` and `surface` own the transaction; the
-algorithm they call is a neutral form, because the internal-query consumers compose it into a transaction they
-already hold — D15's dedup search runs in the same transaction as the `remember` it reports on, since it
+**The retrieval core itself neither begins nor commits.** `search` and `surface` own the read transaction;
+the algorithm they call is a neutral form, because the internal-query consumers compose it into a transaction
+they already hold — D15's dedup search runs in the same transaction as the `remember` it reports on, since it
 queries the vectors that write just inserted.
 
-**One `surface_call` row is written before the `surface` rows of the same `op_id`**, and `n_demoted` counts the
-demoted rows **in the returned set** — not in the fused pool, whose size the event does not carry. Both are
-free to state and neither is derivable from anything else the log holds.
+**One `surface_call` row precedes the `surface` rows of the same `op_id`**, inserted consecutively in one
+batch, and `n_demoted` counts the demoted rows **in the returned set** — not in the fused pool, whose size the
+event does not carry. Both are free to state and neither is derivable from anything else the log holds.
 
 ### Total order — ties are pervasive and must not fall to insertion order
 Fused RRF scores tie constantly. Measured: **every** hybrid query has at least one exact fused-score tie,

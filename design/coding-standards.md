@@ -225,6 +225,12 @@ whether it tests the timeout or what the code does after it, sets the value it m
 `experiments/stall_plugin.py` runs any test under stalls of the process, at a random phase per
 test, and is how a new timing test is checked against both rules.
 
+**A `call` row commits after its call has answered, so a test that reads `event`, writes the store
+or takes its write lock straight after a dispatched call settles the event writer first**, with
+`await ctx.events.flushed()`: the row may still be queued, or hold the write lock against a bare
+statement on the store's writer, which waits for no lock, or against `ExternalWriter.hold()`,
+which waits for it on the loop thread the batch needs.
+
 **Determinism gets asserted, not assumed.** Wherever the design requires a deterministic result —
 group ordering, tie-breaks, chunk boundaries, shard splits — a test runs the operation twice on the
 same input and asserts byte-identical output. "It was deterministic on my machine" is how ordering

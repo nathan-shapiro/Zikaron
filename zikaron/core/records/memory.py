@@ -13,9 +13,10 @@ queries either index, so no function in this module can observe the staleness it
 """
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final, cast
+from typing import Final, Self, cast
 from uuid import uuid4
 
 import aiosqlite
@@ -56,7 +57,7 @@ class CallParams(EventOrigin):
     suppression dressed up as a domain type.
 
     **The split is where it is because `max_depth` is a policy value rather than a fact about who is
-    calling**, and `log_event` needs only the facts. A writer with no policy to apply — the access
+    calling**, and an event row needs only the facts. A writer with no policy to apply — the access
     log at the RPC seam, a spawned build — passes an `EventOrigin` and invents nothing.
     """
 
@@ -217,6 +218,101 @@ async def require_existing(db: aiosqlite.Connection, uuid: str) -> Memory:
     return found
 
 
+@dataclass(frozen=True, slots=True)
+class EventRow:
+    """One `event` row, validated and stamped when it is built and inserted by whoever commits it.
+
+    Built apart from its insert because the two memory read verbs build their rows inside their
+    read and the event writer commits them later (`retrieval.md` §"One read is one transaction"):
+    validating and serializing at the build is what lets a refused payload fail its own request
+    rather than the batch it would have joined, and stamping there is what keeps `at` the instant
+    the call happened when its commit comes after a held lock.
+    """
+
+    at: str
+    origin: EventOrigin
+    detail: EventDetail
+    memory_uuid: str | None
+    #: `detail` as the JSON the column holds.
+    payload: str
+
+    @classmethod
+    def build(cls, *, ctx: EventOrigin, detail: EventDetail, memory_uuid: str | None) -> Self:
+        """Validate one row's payload and stamp it now.
+
+        `ctx` is an `EventOrigin` rather than a `CallParams`, so a writer with no supersession
+        policy to apply supplies the three identity fields and nothing else.
+
+        The kind comes from `detail`, not from a separate argument, so a payload cannot be filed
+        under the wrong kind. `detail`'s own type fixes its field names and their types at
+        type-check time, and `EVENT_SPECS[kind].validate` then re-checks the shape that reaches the
+        log — the field order, and any closed set's membership — as defence in depth against a
+        value type Python does not enforce. `memory_uuid` is checked against whether the kind names
+        a memory at all, since a per-call kind naming one, or a per-memory kind naming none, would
+        leave the signals joining on a column whose meaning changed with the writer.
+
+        Raises:
+            ValueError: the payload's fields are not this kind's declared fields in order; a
+                closed-set field holds a value outside its set; or `memory_uuid` disagrees with
+                whether this kind names one.
+            TypeError: a field holds a value JSON cannot encode.
+        """
+        spec = EVENT_SPECS[detail.kind]
+        fields = detail.as_detail()
+        spec.validate(fields)
+        if spec.names_memory != (memory_uuid is not None):
+            raise ValueError(
+                f"{detail.kind}: names_memory={spec.names_memory} but memory_uuid={memory_uuid!r}"
+            )
+        return cls(
+            at=timestamp(),
+            origin=ctx,
+            detail=detail,
+            memory_uuid=memory_uuid,
+            payload=json.dumps(fields),
+        )
+
+
+_INSERT_EVENT: Final = (
+    "INSERT INTO event (at, session_id, client_kind, op_id, kind, memory_uuid, detail) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?)"
+)
+
+
+def _event_values(row: EventRow) -> tuple[str | None, ...]:
+    return (
+        row.at,
+        row.origin.session_id,
+        row.origin.client_kind,
+        row.origin.op_id,
+        row.detail.kind.value,
+        row.memory_uuid,
+        row.payload,
+    )
+
+
+async def insert_event(db: aiosqlite.Connection, row: EventRow) -> None:
+    """Insert one built row. Never committed here — the caller's own `COMMIT` makes it durable.
+
+    Public because every writer of the log goes through it or `insert_events`, and there is exactly
+    one `INSERT` statement for `event`: the indexed write verbs compose their own transactions out
+    of this module's neutral cores and must not carry a second copy of this statement, since a
+    schema change would then have two places to reach.
+    """
+    await db.execute(_INSERT_EVENT, _event_values(row))
+
+
+async def insert_events(db: aiosqlite.Connection, rows: Sequence[EventRow]) -> None:
+    """Insert built rows in order, in one execution of the same statement; never committed here.
+
+    One call into the driver for a whole batch, where a call per row would cross to the
+    connection's worker thread and back once for each: a batch of a hundred pushes inserts six
+    hundred rows, and those crossings were most of the time between its claim and its commit
+    (`research/m35-implementation-evidence.md`).
+    """
+    await db.executemany(_INSERT_EVENT, [_event_values(row) for row in rows])
+
+
 async def log_event(
     db: aiosqlite.Connection,
     *,
@@ -224,52 +320,18 @@ async def log_event(
     detail: EventDetail,
     memory_uuid: str | None,
 ) -> None:
-    """Insert one `event` row. Never committed here — the caller's own `COMMIT` is what makes this
-    durable, which invariant 10 requires of every semantic kind: the row shares the transaction of
-    the mutation it describes. The access log and the build log are the two writers that cannot, and
-    each owns a transaction of its own; `schema.md` §"`call` is an access log" is normative there.
+    """Build one row and insert it in the caller's transaction.
 
-    `ctx` is an `EventOrigin` rather than a `CallParams`, so a writer with no supersession policy to
-    apply supplies the three identity fields and nothing else.
-
-    The kind comes from `detail`, not from a separate argument, so a payload cannot be filed under
-    the wrong kind. `detail`'s own type fixes its field names and their types at type-check time,
-    and `EVENT_SPECS[kind].validate` then re-checks the shape that reaches the log — the field
-    order, and any closed set's membership — as defence in depth against a value type Python does
-    not enforce. `memory_uuid` is checked against whether the kind names a memory at all, since a
-    per-call kind naming one, or a per-memory kind naming none, would leave the signals joining on a
-    column whose meaning changed with the writer.
-
-    Public because every write path emits into the same log and there is exactly one `INSERT`
-    statement for it: the indexed write verbs compose their own transactions out of this module's
-    neutral cores and must not carry a second copy of this statement, since a schema change would
-    then have two places to reach.
+    Invariant 10 requires this of every semantic kind a mutation emits: the row shares the
+    transaction of the mutation it describes, and the caller's own `COMMIT` makes both durable. The
+    writers with no such transaction to share own one of their own — the event writer, for the
+    memory read verbs' rows and the access log's, and the build log; `schema.md` §"`call` is an
+    access log" is normative there.
 
     Raises:
-        ValueError: the payload's fields are not this kind's declared fields in order; a closed-set
-            field holds a value outside its set; or `memory_uuid` disagrees with whether this kind
-            names one.
+        ValueError, TypeError: as `EventRow.build`.
     """
-    spec = EVENT_SPECS[detail.kind]
-    payload = detail.as_detail()
-    spec.validate(payload)
-    if spec.names_memory != (memory_uuid is not None):
-        raise ValueError(
-            f"{detail.kind}: names_memory={spec.names_memory} but memory_uuid={memory_uuid!r}"
-        )
-    await db.execute(
-        "INSERT INTO event (at, session_id, client_kind, op_id, kind, memory_uuid, detail) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (
-            timestamp(),
-            ctx.session_id,
-            ctx.client_kind,
-            ctx.op_id,
-            detail.kind.value,
-            memory_uuid,
-            json.dumps(payload),
-        ),
-    )
+    await insert_event(db, EventRow.build(ctx=ctx, detail=detail, memory_uuid=memory_uuid))
 
 
 async def _resolve_head(

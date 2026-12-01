@@ -1,16 +1,18 @@
 """The instant a request stops waiting, and whose instant it is.
 
 `architecture.md` §"The service's connections" is normative. Every wait a request makes — for a
-connection's lock, for a pool lease, for the write lock — is cut at one instant, so the waits
-cannot compound past the budget a client's own timeout was derived from.
+connection's lock, for a pool lease, for the write lock, for its event rows to be claimed — is cut
+at one instant, so the waits cannot compound past the budget a client's own timeout was derived
+from.
 
 **Two kinds of instant, told apart by `set_by_caller`.** Most requests get the service's own budget,
-`ddl.BUSY_TIMEOUT_MS` from when the wait is asked for — a read's dispatch, a write's own `BEGIN` —
-and a wait it cuts is contention: `store_busy`, retryable. A `memory_surface` carrying
-`deadline_at_ms` gets its caller's instant instead, and a wait that one cuts is lateness: the caller
-has gone, and `deadline_passed` says so. Which bound cut a wait travels with the deadline, and is
-never decided by reading the clock a second time: the event loop fires a timer up to one tick of its
-clock's resolution early, so a wait can end just before the instant a second reading would demand.
+`ddl.BUSY_TIMEOUT_MS` from when the wait is asked for — a knowledge read's dispatch, a memory read's
+embed returning, a write's own `BEGIN`, a batch's — and a wait it cuts is contention: `store_busy`,
+retryable. A `memory_surface` carrying `deadline_at_ms` gets its caller's instant instead, and a
+wait that one cuts is lateness: the caller has gone, and `deadline_passed` says so. Which bound cut
+a wait travels with the deadline, and is never decided by reading the clock a second time: the
+event loop fires a timer up to one tick of its clock's resolution early, so a wait can end just
+before the instant a second reading would demand.
 """
 
 import math

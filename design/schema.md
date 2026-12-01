@@ -168,8 +168,8 @@ CREATE TABLE event (
                 'consolidate_run',
                 'call',             -- at most one per dispatched RPC, at the seam; the ACCESS log,
                                     -- where every kind above is SEMANTIC. Exempt from invariant 10:
-                                    -- it commits after the handler, in its own transaction, and is
-                                    -- best-effort -- hence "at most"
+                                    -- posted after the handler, it commits in a later batch of the
+                                    -- event writer's, and is best-effort -- hence "at most"
                 'knowledge_build'   -- at most one per indexer build; the only kind no client emits
               )),
   memory_uuid TEXT,
@@ -679,18 +679,20 @@ write, which is what `FINDINGS.md` open question 2 needs.
 `detail` is JSON with a **fixed shape per kind**. Untyped detail was the reason three of D30's six
 signals were not reproducible. Every event carries `op_id`; one RPC call emits one `op_id`'s worth of
 **semantic** events, **inside the same transaction as the mutation it describes** (invariant 10), so no
-signal can observe a write that did not commit. Two kinds sit outside that sentence by design: the access
-log's `call` row commits *after* the handler in its own transaction, and `knowledge_build` answers to no RPC
-at all — §"`call` is an access log" and §"What is instrumented, what is not, and why". Every event also
-carries `client_kind` straight from the request envelope, `knowledge_build` excepted, whose writer has
-no envelope and mints its own label; that column is what makes cross-client session linkage checkable
-rather than assumed (§"Linked sessions" below). It does **not** carry `label_source`: that is a pure
-function of `session_id` (`^zk-` ⇒ `minted`, else `harness`), computed by whoever wants it —
-`architecture.md` §"`label_source` is derived, not stored".
+signal can observe a write that did not commit. A read's events have no mutation to share a transaction
+with: built from the read's own transaction, they are committed by the service's event writer after it,
+before the read answers. Two kinds sit outside that sentence by design: the access log's `call` row is
+posted *after* the handler and commits in a later batch of the event writer's, and `knowledge_build`
+answers to no RPC at all — §"`call` is an access log" and §"What is instrumented, what is not, and why".
+Every event also carries `client_kind` straight from the request envelope, `knowledge_build` excepted,
+whose writer has no envelope and mints its own label; that column is what makes cross-client session
+linkage checkable rather than assumed (§"Linked sessions" below). It does **not** carry `label_source`:
+that is a pure function of `session_id` (`^zk-` ⇒ `minted`, else `harness`), computed by whoever wants
+it — `architecture.md` §"`label_source` is derived, not stored".
 
 | `kind` | Cardinality | `memory_uuid` | `detail` |
 |---|---|---|---|
-| `surface_call` | **exactly one per `surface` call answered within its deadline — including when nothing was returned**; none for a call answered `deadline_passed`, which commits nothing (`architecture.md` §"A push the agent never saw is never recorded as shown") | NULL | `{prompt_chars, limit, fusion_depth, dense_depth_reached, dense_stop_reason, lexical_depth_reached, lexical_stop_reason, query_tokens, query_truncated, lexical_skipped, n_returned, n_demoted, preamble_digest, occasion:'prompt'\|'instruction'}` — `preamble_digest` names the framing this build renders, so a row says which text its push carried and a period can be bounded without dating a deployment. Derived from the block's own constants, never written beside them; `research/injected-prose-log.md` maps it to the bytes. `occasion` is `prompt` for the main session's push and `instruction` for an agent's inside a session (`design/harness.md` §"Agent teams"); a row written before it holds none and reads as `prompt` |
+| `surface_call` | **exactly one per `surface` call answered within its deadline — including when nothing was returned**; none for a call answered `deadline_passed`, which records nothing (`architecture.md` §"A push the agent never saw is never recorded as shown") | NULL | `{prompt_chars, limit, fusion_depth, dense_depth_reached, dense_stop_reason, lexical_depth_reached, lexical_stop_reason, query_tokens, query_truncated, lexical_skipped, n_returned, n_demoted, preamble_digest, occasion:'prompt'\|'instruction'}` — `preamble_digest` names the framing this build renders, so a row says which text its push carried and a period can be bounded without dating a deployment. Derived from the block's own constants, never written beside them; `research/injected-prose-log.md` maps it to the bytes. `occasion` is `prompt` for the main session's push and `instruction` for an agent's inside a session (`design/harness.md` §"Agent teams"); a row written before it holds none and reads as `prompt` |
 | `surface` | one row per surfaced memory — five rows for a five-gist push, sharing the `surface_call`'s `op_id`; **zero rows when nothing was eligible** | the surfaced uuid | `{rank, fused_score, demoted, demotion:'superseded'\|'retired'\|null}` |
 | `search` | one per call | NULL | `{query_chars, limit, fusion_depth, dense_depth_reached, dense_stop_reason, lexical_depth_reached, lexical_stop_reason, query_tokens, query_truncated, lexical_skipped, include_retired, n_returned, uuids:[...]}` |
 | `fetch` | one per requested uuid | that uuid | `{version, found}` |
@@ -705,7 +707,7 @@ function of `session_id` (`^zk-` ⇒ `minted`, else `harness`), computed by whoe
 | `no_receipt` | **one row per uuid lacking a receipt** in the rejected call | the contested uuid | `{verb, version_presented}` |
 | `group_served` | **one row per row whose prose this serve actually delivered** — one per member of the **served set** (`architecture.md` §"Serving": the group's members with `disposition IS NULL` after re-validation), one per candidate, and one for the anchor when an anchor was delivered. A serve-time-vacated member emits **none**; a vacated anchor emits none; a member dispositioned by an earlier call is not in the served set and so emits none on a re-serve | that uuid | `{group_id, run_id, role:'member'\|'candidate'\|'anchor', version_served, serve_count}` — `version_served` is **NOT NULL**, because the event exists only for a row that was delivered at that version; `serve_count` is the group's delivery count **including this delivery**, so the first delivery emits `1` (invariant 17) |
 | `consolidate_run` | one per run transition | NULL | `{run_id, phase:'planned'\|'complete'\|'expired'\|'abandoned'\|'taken_over', n_groups, n_members, n_deferred}` |
-| `call` | **at most one per dispatched RPC, succeeded or refused** — "at most", because the row is best-effort and a dropped one is a stated outcome; the exits that precede dispatch emit none, enumerated below. It carries **its call's own `op_id`**, so an `op_id` with a semantic row and no `call` row *is* a dropped access-log row. The rate is over **distinct `op_id`s**, not rows — a push writes six semantic rows under one, a `fetch` of *n* uuids *n* — or a dropped push would count six times a dropped `remember` and the figure would move with the mix of verbs — **bounded**, or it is not: every pre-schema-3 row qualifies, and so does every `knowledge_build` by construction. The query excludes `client_kind='indexer'` and starts at `event.id > (SELECT min(id) FROM event WHERE kind='call')`. That is a **floor** — the first post-migration calls may themselves have dropped — and a floor is accepted rather than adding a `meta` key, whose initialization contract and validation are more surface than an exact boundary is worth here. §"Retention"'s re-derivation takes the same bound | NULL | `{method, ok, error_code, duration_ms}` — `method` carries no `values`: it is closed by construction at its only call site, since `request.method` is a `METHODS` key by the time a row is attempted and `core/` cannot import that table. `error_code` is NULL when `ok`, else the **`wire_name`** of a member of `ErrorCode` **or** of `rpc.ProtocolErrorCode`, since a handler that raises what neither anticipated is answered `INTERNAL_ERROR` from the second. The name rather than the wire integer, so a signal query reads `'bounds'`. `error_code ∈ @ErrorCode.wire_name \| internal_error` — a marked **reference** the drift guard resolves rather than a set spelled out here, so `log_event`'s membership check holds as for every other closed-set field; nullable per the table below; the seam's converter is typed `ErrorCode \| ProtocolErrorCode -> str` **in addition**, so `mypy` refuses a bare string at the call site (§"`call` is an access log"). `duration_ms` spans what the caller waited on that differs between calls — the handler, the wait for its connection, and for a `memory_surface` the parse of `deadline_at_ms` — but not envelope resolution, which every call pays alike; so a `store_busy` lasting about one budget is told from a slow handler by its figure. A **float**, from `time.perf_counter()`, because an integer field reads 0 for a `knowledge_list` and would make the cheapest calls indistinguishable from an unmeasured one. **No argument values**, per that section |
+| `call` | **at most one per dispatched RPC, succeeded or refused** — "at most", because the row is best-effort and a dropped one is a stated outcome; the exits that precede dispatch emit none, enumerated below. It carries **its call's own `op_id`**, so an `op_id` with a semantic row and no `call` row *is* a dropped access-log row. The rate is over **distinct `op_id`s**, not rows — a push writes six semantic rows under one, a `fetch` of *n* uuids *n* — or a dropped push would count six times a dropped `remember` and the figure would move with the mix of verbs — **bounded**, or it is not: every pre-schema-3 row qualifies, and so does every `knowledge_build` by construction. The query excludes `client_kind='indexer'` and starts at `event.id > (SELECT min(id) FROM event WHERE kind='call')`. That is a **floor** — the first post-migration calls may themselves have dropped — and a floor is accepted rather than adding a `meta` key, whose initialization contract and validation are more surface than an exact boundary is worth here. §"Retention"'s re-derivation takes the same bound | NULL | `{method, ok, error_code, duration_ms}` — `method` carries no `values`: it is closed by construction at its only call site, since `request.method` is a `METHODS` key by the time a row is attempted and `core/` cannot import that table. `error_code` is NULL when `ok`, else the **`wire_name`** of a member of `ErrorCode` **or** of `rpc.ProtocolErrorCode`, since a handler that raises what neither anticipated is answered `INTERNAL_ERROR` from the second. The name rather than the wire integer, so a signal query reads `'bounds'`. `error_code ∈ @ErrorCode.wire_name \| internal_error` — a marked **reference** the drift guard resolves rather than a set spelled out here, so `EventRow.build`'s membership check holds as for every other closed-set field; nullable per the table below; the seam's converter is typed `ErrorCode \| ProtocolErrorCode -> str` **in addition**, so `mypy` refuses a bare string at the call site (§"`call` is an access log"). `duration_ms` spans what the caller waited on that differs between calls — the handler, the wait for its connection, and for a `memory_surface` the parse of `deadline_at_ms` — but not envelope resolution, which every call pays alike; so a `store_busy` lasting about one budget is told from a slow handler by its figure. A **float**, from `time.perf_counter()`, because an integer field reads 0 for a `knowledge_list` and would make the cheapest calls indistinguishable from an unmeasured one. **No argument values**, per that section |
 | `knowledge_build` | **at most one** per indexer build, whatever outcome its own code reaches — "at most" for the same best-effort reason as `call`, and because **a process killed or a foreground run interrupted writes none**: `KeyboardInterrupt` and `CancelledError` sit outside `except Exception` deliberately, and a row write on interrupt would hold Ctrl-C behind the write-lock budget | NULL | `{knowledge_base_id, spawned_by_op_id, full, rebuilt, ok, error_code, duration_ms, files_indexed}` — the registry **`id`**, not the name, since `knowledge_rename` exists and a history keyed by a renameable field breaks at one. `spawned_by_op_id` attributes the build to the verb that spawned it; **`full` is the flag the build was *asked* for and `rebuilt` says whether the encoder identity forced a whole-corpus reindex regardless** — null only on a failed build, beside `files_indexed`, and without it those minutes file under "incremental"; `duration_ms` is as `call`'s, spanning `build()` including the model load; `error_code ∈ @ErrorCode.wire_name \| @BUILD_ONLY_WIRE_NAMES \| build_failed`, nullable per the table below — recording a `KnowledgeError`'s own `wire_name`, a `ZikaronError`'s `code.wire_name`, or `build_failed`; **`files_indexed` is the corpus left behind, not what this build wrote** (`counters.py`), so a no-change rescan reports the whole corpus. §"What is instrumented, what is not, and why" is normative |
 
 **`promote`'s two forms have two different cardinalities, stated because one physical row can hold two
@@ -766,7 +768,8 @@ two dense fields are null iff the dense arm never ran — which on the service p
 that null is reserved rather than live. The hook's degraded path emits no semantic event on any failure:
 the hook writes nothing itself, and the service commits a push's semantic events only with its block. A
 transport or identity failure never reaches the service; a push refused `bad_config`, `reindexing` or for
-contention commits nothing; and one answered `deadline_passed` rolls back by design, since nobody read it.
+contention commits nothing; and one answered `deadline_passed` withdraws its rows before any is written,
+since nobody read it.
 A push the service answered, refusal or not, can leave a `call` row; one that never reached it cannot
 (§"Honest limit on the session denominator").
 
@@ -838,7 +841,7 @@ declares `values=tuple(code.wire_name for code in ErrorCode) + (…,)` with that
 `nullable=True`. **One literal is not a restated enumeration**; a test asserts it equals
 `ProtocolErrorCode.INTERNAL_ERROR.wire_name`, which a test may do because it sits above both layers.
 The seam's converter stays typed `ErrorCode | ProtocolErrorCode -> str` so `mypy --strict` refuses a
-bare string at the call site, and `log_event`'s promised runtime re-check holds here as everywhere
+bare string at the call site, and `EventRow.build`'s runtime re-check holds here as everywhere
 else.
 
 **But the table has to state that set, and the drift guard has to learn how.**
@@ -893,25 +896,26 @@ decided by an exit above, before dispatch. The converter's type stays the union 
 signal query written to expect `invalid_params` here would wait forever.
 
 **`call` is exempt from invariant 10, and cannot be otherwise.** The seam sees a handler only once it
-has committed or rolled back, so the event commits in its own transaction afterwards. A mutation can
-therefore commit while its `call` row does not, and where the two disagree **the semantic kinds are
-the authority on what happened to the store**.
+has committed or rolled back, so the event is posted afterwards and commits in a later batch of the
+event writer's. A mutation can therefore commit while its `call` row does not, and where the two
+disagree **the semantic kinds are the authority on what happened to the store**.
 
 **Best-effort is a mechanism here, not an intention, and getting it wrong reintroduces M17.** Every
 connection this store opens carries `PRAGMA busy_timeout = 5000` at open (`core/store/ddl.py`); once
 the store is open its serving connections drop to zero and the transaction primitive polls for the
 write lock for the same `BUSY_TIMEOUT_MS` (`architecture.md` §"The service's connections"), and the
 seam returns its response line only after everything before the `return` completes. An access-log
-write on the writer, queued behind that lock and that budget, would put **five seconds of the
-caller's latency** behind a lock it has no stake in.
+write the response waited on, queued behind that lock and that budget, would put **five seconds of
+the caller's latency** behind a lock it has no stake in. So the row is **posted**: handed to the
+event writer, which commits it in its next batch, and nothing on the response path waits for it.
 
-**Where that wait lands differs by verb, and the difference decides what a test can prove.**
+**Where the lock's wait lands differs by verb, and the difference decides what a test can prove.**
 
-- **The memory verbs already hold the lock.** `reads.surface` emits `surface_call` by `log_event`
-  inside its own transaction, so a `memory_surface` that answered at all did so with the write lock
-  in hand. For these, a store held continuously by another writer fails **the handler** — at
-  `store_busy`, or for a `surface` carrying `deadline_at_ms` at `deadline_passed` — so a test that
-  merely holds the lock throughout proves nothing about the access log, and that is the trap.
+- **The memory read verbs wait for it in the handler.** `memory_surface` and `memory_search` answer
+  only once their own rows have committed through the event writer, so a store held continuously by
+  another writer fails **the handler** — at `store_busy`, or for a `surface` carrying
+  `deadline_at_ms` at `deadline_passed` — and a test that merely holds the lock throughout proves
+  nothing about the access log, and that is the trap.
 - **The knowledge verbs that only read `memory.db` do not.** `knowledge_list`, `knowledge_status`
   and `knowledge_search` read the registry and write only a corpus database; `knowledge_refresh`'s
   plan and `knowledge_unlock` touch `memory.db` read-only, and `knowledge_remind` reads the registry
@@ -936,12 +940,12 @@ caller's latency** behind a lock it has no stake in.
   IMMEDIATE` — so a held lock fails them in the handler after the full budget, and a test built on one
   of them proves nothing about the access log.
 
-What the access-log write contends with is therefore a writer taking the lock in the window between a
-lock-taking verb's commit and the row attempt, the service's own other in-flight handlers, and — for
-one of those five — any held lock at all. So:
+What the access-log write contends with is therefore any writer holding the lock when its batch asks
+for it — another process, the service's own writer, the knowledge writes — and a row waits for it,
+dropped only when that hold outlasts its batch's budget. So:
 
 - **Nothing the access-log write does reaches the response.** The response line is **encoded before
-  the row is attempted** and returned unchanged whatever happens to it, so the property holds by
+  the row is posted** and returned unchanged whatever happens to it, so the property holds by
   construction rather than by a guard somebody has to keep correct. The three post-dispatch branches
   — a result, a `ZikaronError`, an unhandled exception — therefore *assign* their line and share one
   write-then-return, rather than each returning its own: three copies of the write would be three
@@ -951,60 +955,65 @@ one of those five — any held lock at all. So:
   outer guard answers `internal_error` for, a dispatched call with no `call` row carrying the one code
   that elsewhere means a handler crashed — and **a `CancelledError` escaping the handler** at
   shutdown, which `except Exception` deliberately does not catch. The first is a service defect; the
-  second is ordinary teardown. Named so neither is read as a gap. This matters because the write
+  second is ordinary teardown. Named so neither is read as a gap. This matters because the post
   sits after the handler has *committed*: a failure propagating from there would answer
   `internal_error` for a `memory_remember` that is durably in the store, the agent would retry, and
-  the store would gain a duplicate. Contention is dropped silently; any other **driver** error, and a
-  payload the contract refuses, are dropped too and logged to the service log **once, until the next
-  row succeeds** — a full disk fails every call, so one line per call floods the log and one line
-  ever hides the recovery. A connection `finalize` has closed is neither of those: it stops the log,
-  which is the bullet below, and is reported outside that latch because it can fire only once.
-- **On its own connection, opened with `busy_timeout = 0`.** On the writer, the row would queue behind
-  the writer's lock — the lock that serializes every transaction on that connection
-  (`architecture.md` §"The service's connections") — and so wait out whatever write held it, on the
-  caller's response path; the wait for that lock is what a private connection avoids. What is
-  borrowed from `core/knowledge/counters.py` is its `is_contention` swallow. The connection is opened through
+  the store would gain a duplicate. A row is dropped only when its batch fails — the lock held past
+  the batch's budget, or any other **driver** error — and the service log says so **once per run of
+  failures, until the next batch lands**: a full disk fails every batch, so one line per batch floods
+  the log and one line ever hides the recovery. Contention is not silent, since a row waits for the
+  lock and a lock that outlasts a whole budget is not routine. A payload the contract refuses is
+  refused when the row is built, before it is posted, under a latch of the same shape. A connection
+  `finalize` has closed is neither of those: it ends the event writer, which is the bullet below.
+- **On the event writer's connection, opened with `busy_timeout = 0`.** On the store's writer, the
+  row would queue behind the writer's lock — the lock that serializes every transaction on that
+  connection (`architecture.md` §"The service's connections") — and so behind whatever write held it,
+  and behind a writer wedged holding that lock with no transaction open; a connection of its own
+  waits for SQLite's write lock alone. The connection is opened through
   `connection.open_connection`, never bare `sqlite3` — a handler calling `sqlite3` directly can hold
   the event loop for the whole of SQLite's retry, which that function exists to prevent. Its
   `busy_timeout` is set to zero **once, at open**, before the connection is used, so there is no
   toggle and therefore no window. It is opened in `ServiceContext` **after** `Store.open(migrate=True)`
-  so it never meets a `CHECK` that would refuse its rows, and closed with the store — **including on
-  `assemble`'s failure path**, which today closes the store and re-raises, and would otherwise leak a
+  so it never meets a `CHECK` that would refuse its rows, and closed before the store — **including
+  on `assemble`'s failure path**, which closes the store and re-raises, and would otherwise leak a
   connection opened moments before the construction that failed. It loads
   sqlite-vec that it will never use, because `open_connection` does: one extension load per service
   start is not worth a second opener variant, and a bare-`sqlite3` path to avoid it is the thing that
   function forbids.
-- **If `finalize` closes that connection, the access log stops and the service log says so once.**
-  `transactions.finalize` closes a connection whose rollback failed and marks it closed, and the next
-  transaction on it is refused by the primitive with `WriterClosedError` — not an `aiosqlite.Error`. Reopening on the next call would retry
-  against a store that could not be repaired; stopping is the same trade this layer takes everywhere
-  — one noisy failure over one quiet wrong answer — and a restart restores it. **An exception no
-  layer below named takes the same exit**, since a failure nothing classified is not one to keep
-  writing through; the writer closes the connection on its way out rather than only dropping the
-  reference, because on that cause it is still open and `aiosqlite`'s worker thread is not a daemon.
+- **If `finalize` closes that connection, the event writer's task ends and the service stops.**
+  `transactions.finalize` closes a connection whose rollback failed and marks it closed; the batch
+  that met it raises out of the task, and the task's watch stops the service with
+  `reason=event_writer_failed` (`architecture.md` §"The model loads behind the socket"). Reopening on
+  the next batch would retry against a store that could not be repaired; stopping is the same trade
+  this layer takes everywhere — one noisy failure over one quiet wrong answer — and the fresh service
+  start-if-absent spawns restores it. **An exception no layer below named takes the same exit**,
+  since a failure nothing classified is not one to keep writing through; `ServiceContext.close`
+  closes the connection on the way out rather than only dropping the reference, because on that
+  cause it is still open and `aiosqlite`'s worker thread is not a daemon.
 - **It sets `PRAGMA synchronous = NORMAL`, which the store's own connections do not.** `synchronous`
-  is per-connection, and under WAL `NORMAL` syncs at checkpoint rather than at each commit — so the
-  row is a WAL append with no `fsync`, **per connection and per call**, since its frames ride the
-  store connections' next `FULL` sync at no measurable cost
-  (`research/m33-access-log-cost.md` §"a page-cache reset"). Those keep `FULL` and their durability.
-  What that gives up is the last few access-log rows after a power loss, which is already inside
-  "best-effort"; what it avoids is an `fsync` on **every dispatched RPC's response path**, the class
-  M30 measured at twice its idle figure under load. Without this the added cost is a synced commit
-  per call, which is why it is a pragma rather than an afterthought.
-  **`wal_autocheckpoint` goes to zero on the same connection**, for the same reason one rung out:
-  it is per-connection, so a `call` commit crossing the default page threshold would run the
-  checkpoint — database-file `fsync` included — on a caller's response path. The writer and every
-  read-pool connection keep the default, so the WAL is checkpointed at whichever of **their** commits
-  — a read's `IMMEDIATE` retry included — finds the WAL past `wal_autocheckpoint`'s page threshold, or
-  at the store's close; this one simply never pays for it.
-  **Threshold-gated rather than per-commit**, so a checkpoint is a cost some hundreds of commits apart
-  and cannot be a per-call one. The bound is stated rather than assumed because it is conditional: a
-  session that only searches the knowledge index writes a WAL frame per `call` and nothing else, so
-  the checkpoint waits. Every push answered in time writes `surface_call`, which is what keeps that
-  wait short in practice.
+  is per-connection, and under WAL `NORMAL` syncs at checkpoint rather than at each commit — so a
+  batch is a WAL append with no `fsync`, since its frames ride the store writer's next `FULL` sync at
+  no measurable cost (`research/m33-access-log-cost.md` §"a page-cache reset"). The store's
+  connections keep SQLite's default, `FULL` on all three tested interpreters (measured; the store sets
+  none), and their durability. For a `call` row what that gives up is the last few rows after a power
+  loss, which is already inside "best-effort". For `surface_call`, `surface` and `search`, which are
+  not best-effort, it gives up no order a signal relies on: a `FULL` commit syncs every WAL frame
+  before its own, so a durable `amend` never lacks the `surface` that preceded it, and what a power
+  loss can take is the last pushes with nothing after them. What it avoids is an `fsync` per batch on
+  the response path of every push in it, the class M30 measured at twice its idle figure under load,
+  which is why it is a pragma rather than an afterthought.
+  **`wal_autocheckpoint` keeps SQLite's default on the same connection**, because the event writer is
+  the store's busiest committer and the pool's connections write nothing: with it off, a store taking
+  pushes and no writes would grow its WAL until the store closed. A checkpoint then runs inside a
+  batch, on the response path of the pushes waiting on it, which the margin covers (`architecture.md`
+  §"A push the agent never saw is never recorded as shown"). The store's writer keeps the default too,
+  so the WAL is checkpointed at whichever of the two connections' commits finds it past the page
+  threshold, or at the store's close — a cost paid once per `wal_autocheckpoint` pages of WAL, never
+  per batch.
 - **What a second connection costs beyond the write itself, stated so it is not discovered.** It
-  competes for the write lock with the service's own writes, so a `call` row can be dropped by the
-  service serving another request, not only by an outside writer. And **committing at all costs the
+  competes for the write lock with the service's own writes, so a batch waits behind the service
+  serving another request, not only behind an outside writer, and a write waits behind a batch. And
+  **committing at all costs the
   *next* handler its page cache**: a WAL reader that begins a transaction after another connection
   committed re-reads the pages it touches — a per-call cost inside the handler, scaling with that call's
   own footprint, that no placement of the row *on its own connection* moves
@@ -1013,10 +1022,10 @@ one of those five — any held lock at all. So:
   unlogged control.
 
 **So the access log undercounts under contention, by construction.** A `STORE_BUSY` refusal is the
-**likeliest** case — the store that refused the mutation is apt to refuse the row recording it,
-though the handler's wait budget expired seconds earlier and a `store_busy` row that does land is
-ordinary. A permanent limit rather than a defect to engineer away, and not a guarantee that the value
-never appears.
+**likeliest** case — a lock held long enough to refuse the mutation is the one apt to outlast the
+row's batch too — though the row waits a whole budget of its own from its batch's `BEGIN`, so a
+`store_busy` row that lands is ordinary. A permanent limit rather than a defect to engineer away, and
+not a guarantee that the value never appears.
 
 ### What is instrumented, what is not, and why
 
@@ -1309,9 +1318,10 @@ call, `surface` is the results, and the two share an `op_id`.
 time*, not sessions that existed. A session whose every push failed contributes no `surface_call`, because
 the event commits only with a block the service answered: a transport or identity failure never reaches the
 service, a push refused `bad_config`, `reindexing` or for contention commits nothing, and **one answered
-`deadline_passed` rolls back by design** — the push reached the service, which declined it past the hook's
-deadline, since nobody read the block. The hook's response to all of them is identical: one line to its own
-`hook.log` plus a model-facing relay on stdout, never a read (`architecture.md` §"Degraded modes"). So the
+`deadline_passed` withdraws its rows by design** — the push reached the service, which declined it past the
+hook's deadline before any row was written, since nobody read the block. The hook's response to all of
+them is identical: one line to its own `hook.log` plus a model-facing relay on stdout, never a read
+(`architecture.md` §"Degraded modes"). So the
 zero-write rate is conditional on the service having been reachable, **healthy, and answering within the
 hook's deadline**. That is a stated limitation, not a fixed one — making the hook write would mean giving it
 a writable store handle, which is a worse trade.
@@ -1401,9 +1411,9 @@ as costs rather than obstacles. It does put a store write on the cheapest reject
 is decided before any state is read — and that is now the point, since an unrecorded refusal is what made a
 session issuing three `remember` calls record one. It does need an exception to invariant 10, which that
 invariant now states, because the seam sees a handler only after it has committed. **The third ground stands
-as a bias rather than a bar**: a `store_busy` rejection is the one likeliest to lose its row, since the store
-that just refused the mutation is apt to refuse the row recording it — though the handler's wait budget
-expired seconds earlier and the row often lands — so `call` undercounts under contention, and by more for
+as a bias rather than a bar**: a `store_busy` rejection is the one likeliest to lose its row, since a lock
+held long enough to refuse the mutation is the one apt to outlast the row's batch too — though the row
+waits a whole budget of its own and often lands — so `call` undercounts under contention, and by more for
 that code than for any other (§"`call` is an access log").
 
 (b) **`remember` is a committed, observable, logically-mutating call (invariant 2) and is deliberately not in
@@ -1726,17 +1736,20 @@ truncation. `design/architecture.md` §"Errors" carries the codes.
    name uuids only, never state or prose. The full precedence ladder for every mutating verb, primary and
    consolidator, is `architecture.md` §"Validation precedence".
 10. **Events commit with their mutation** (see §"The `event` log, per kind"). No **semantic** event outside
-    the transaction it describes. A **rejected** call commits no domain mutation but does commit its audit
-    events and, for a version conflict, the receipt for the record it returned — enumerated in
-    `architecture.md` §"Errors".
+    the transaction it describes, where that transaction is a mutation: the invariant binds a mutation's
+    events, and a read mutates nothing, so the `surface_call`, `surface` and `search` rows that record a
+    read are built from its transaction's results and committed by the event writer after it, before the
+    read answers (`retrieval.md` §"One read is one transaction"). A **rejected** call commits no domain
+    mutation but does commit its audit events and, for a version conflict, the receipt for the record it
+    returned — enumerated in `architecture.md` §"Errors".
     **`call` is exempt, and `knowledge_build` falls outside rather than violating.** The access log is
     written at the seam, which sees a handler only after it has committed or rolled back, so a `call` row
-    commits in its own transaction afterwards; where it and a semantic kind disagree, the semantic kind is
-    the authority. A build describes no `memory.db` mutation to share a transaction with — it writes its
-    corpus's own database, which this log does not describe. Neither exemption
-    weakens the invariant's purpose, which is that no signal may observe a write that did not commit: both
-    kinds are counted **per call or per build**, never joined to a memory, and `names_memory` is false for
-    each.
+    is posted afterwards and commits in a later batch of the event writer's; where it and a semantic kind
+    disagree, the semantic kind is the authority. A build describes no `memory.db` mutation to share a
+    transaction with — it writes its corpus's own database, which this log does not describe. Neither
+    exemption weakens the invariant's purpose, which is that no signal may observe a write that did not
+    commit: both kinds are counted **per call or per build**, never joined to a memory, and
+    `names_memory` is false for each.
 11. **`embed_model` / `embed_dim` are checked against `meta` on open.** A mismatch means a full reindex, not
     a best-effort continue — D20 established that same-dimension model swaps corrupt `vec0` silently with no
     schema protection.

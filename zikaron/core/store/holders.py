@@ -9,10 +9,11 @@ handle behind that handle's lock, and this module is where the lock lives.
 **A holder is found by the connection, not passed beside it**, so no signature that takes a bare
 `aiosqlite.Connection` has to change. A handle nobody registered gets a default holder on first use:
 deferred, and left to SQLite's own `busy_timeout`. The kinds of handle that differ register
-themselves. A `Store`'s writer opens every transaction `IMMEDIATE`, and a read-pool connection's
-one `IMMEDIATE` transaction is a read's retry; both run at `busy_timeout = 0`, and the primitive
-polls for the write lock on them itself, until the request's deadline. A build's corpus connection
-opens every transaction `IMMEDIATE` and waits for the write lock under its own `busy_timeout`.
+themselves. A `Store`'s writer and the service's event writer open every transaction `IMMEDIATE`,
+and a read-pool connection opens deferred ones that write nothing; all three run at
+`busy_timeout = 0`, and the primitive polls for the write lock on the first two itself, until the
+caller's deadline. A build's corpus connection opens every transaction `IMMEDIATE` and waits for
+the write lock under its own `busy_timeout`.
 
 **Every refusal the primitive makes before a statement runs shares `TransactionRefused`**, and none
 is an `aiosqlite.Error`: nothing reached SQLite, so no failure map may read one as the driver's.

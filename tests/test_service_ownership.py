@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from zikaron.core.store import ddl
 from zikaron.hook import connect
 from zikaron.service import lifecycle, ownership, paths, server
 
@@ -111,10 +112,12 @@ def test_a_live_holder_renews_its_stamp_well_inside_the_stalled_bound() -> None:
 
 
 def test_the_wait_outlasts_a_predecessors_own_shutdown() -> None:
-    """A holder that is shutting down lets go shortly after its shutdown deadline — the store close
-    that follows is not under it; a wait shorter than that would turn a successor away from a store
-    about to be free."""
-    assert ownership.PREDECESSOR_WAIT_SECONDS > server._SHUTDOWN_QUIESCENCE_DEADLINE_SECONDS
+    """A holder that is shutting down lets go after its shutdown deadline and then its context's
+    close, which that deadline does not cover and the event writer can stretch by one write-lock
+    budget, committing what was posted. A wait shorter than both would turn a successor away from a
+    store about to be free."""
+    closing = server._SHUTDOWN_QUIESCENCE_DEADLINE_SECONDS + ddl.BUSY_TIMEOUT_MS / 1000
+    assert closing < ownership.PREDECESSOR_WAIT_SECONDS
 
 
 def test_the_hook_reads_the_exit_status_a_deferring_service_exits_with() -> None:

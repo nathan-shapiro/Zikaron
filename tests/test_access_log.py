@@ -9,14 +9,14 @@ remembered — the knowledge verbs are what per-verb discipline already cost. So
 **drives a real call per method** rather than reading the table: a test that enumerated `METHODS`
 and asserted something about the mapping would pass with the row write deleted.
 
-**Isolation.** The row is attempted after the handler has committed, on a connection of its own at
-`busy_timeout = 0`, and the response line is encoded before it. So nothing the write does can reach
-the caller — which matters because a failure propagating from there would answer `internal_error`
+**Isolation.** The row is posted to the event writer after the handler has committed, and the
+response line is encoded before it. So nothing the write does can reach the caller — which matters
+because a failure propagating from there would answer `internal_error`
 for a `memory_remember` that is durably in the store, the agent would retry, and the store would
 gain a duplicate.
 """
 
-import asyncio
+import inspect
 import json
 import logging
 import time
@@ -42,22 +42,22 @@ from zikaron.core.events import (
     EVENT_SPECS,
     ClientKind,
     DetailField,
-    EventDetail,
     EventKind,
     EventOrigin,
     EventSpec,
 )
 from zikaron.core.knowledge import reporting
-from zikaron.core.records.memory import log_event
+from zikaron.core.records import memory as memory_records
 from zikaron.core.store import ddl
 from zikaron.core.store.connection import open_connection
 from zikaron.core.store.store import Store
 from zikaron.knowledge.indexer import detach
-from zikaron.service import access_log, rpc, server
 from zikaron.service import context as service_context
+from zikaron.service import event_writer, rpc, server
 from zikaron.service import paths as service_paths
 from zikaron.service.access_log import AccessLog
 from zikaron.service.context import ServiceContext
+from zikaron.service.event_writer import EventWriter
 
 #: The bound `tests/test_knowledge_counters.py` uses for the same claim: a write that declines to
 #: wait must return in a fraction of the timeout it is declining, not merely faster than it.
@@ -96,7 +96,8 @@ async def _answer(ctx: ServiceContext, line: bytes) -> dict[str, object]:
 
 
 async def _call_rows(ctx: ServiceContext) -> list[dict[str, object]]:
-    """Every `call` row's detail, oldest first."""
+    """Every `call` row's detail, oldest first, once every row posted so far has committed."""
+    await ctx.events.flushed()
     rows = await ctx.store.connection.execute_fetchall(
         "SELECT detail FROM event WHERE kind = ? ORDER BY id", (EventKind.CALL.value,)
     )
@@ -448,6 +449,7 @@ async def test_a_call_row_carries_its_own_call_s_envelope(tmp_path: Path) -> Non
     have to share one — which is what makes the drop rate computable at all."""
     async with open_context(tmp_path) as ctx:
         await _answer(ctx, _line("memory_remember", {"gist": "a gist", "content": "content"}))
+        await ctx.events.flushed()
         rows = await ctx.store.connection.execute_fetchall(
             "SELECT kind, session_id, client_kind, op_id FROM event ORDER BY id"
         )
@@ -528,43 +530,29 @@ def _origin() -> EventOrigin:
     return EventOrigin(session_id="s1", client_kind="mcp", op_id="op1")
 
 
-async def test_the_writer_alone_drops_its_row_rather_than_waiting_for_the_lock(
-    tmp_path: Path,
-) -> None:
-    """The mechanism, isolated from any handler: `busy_timeout = 0` and a swallowed refusal.
+def test_recording_a_call_posts_its_row_and_returns_without_waiting() -> None:
+    """The mechanism, isolated from any handler: `record` is not a coroutine at all.
 
-    **The elapsed time is the assertion that makes this test its own name.** Whether the connection
-    waits out the five seconds or refuses at once, no row lands and nothing raises — so a version
-    that inherited the ordinary timeout would pass every other assertion here and put five seconds
-    of a caller's latency behind a lock it has no stake in.
+    So no caller can be made to wait on the row, by a held lock or by anything else. Asserted on the
+    type, because that is where it is guaranteed.
     """
-    async with open_context(tmp_path) as ctx:
-        async with _write_lock_held(ctx), loop_lateness() as lateness:
-            started = time.perf_counter()
-            await ctx.access_log.record(
-                origin=_origin(), method="memory_surface", refused=None, duration_ms=1.0
-            )
-            elapsed = time.perf_counter() - started
-        assert await _call_rows(ctx) == []
-    assert elapsed - lateness.seconds < _NO_WAIT_BOUND_SECONDS, (
-        f"it waited {elapsed:.3f}s for the lock, {lateness.seconds:.3f}s of it the loop's lateness"
-    )
+    assert not inspect.iscoroutinefunction(AccessLog.record)
 
 
-async def test_a_knowledge_list_under_a_held_lock_answers_exactly_as_an_unlogged_one_would(
+async def test_a_knowledge_list_under_a_held_lock_answers_at_once_and_its_row_lands_after(
     tmp_path: Path,
 ) -> None:
     """`knowledge_list` specifically, and the choice of verb is the whole test.
 
-    A **memory** verb already holds the write lock for its own semantic event, so a store held
-    throughout fails *the handler* at `store_busy` with or without this milestone, and a test built
-    on one proves nothing about the access log. `knowledge_list` writes nothing to `memory.db` of
-    its own, so the `call` row is the call's first and only write there and a held lock isolates it
-    exactly — **on a store whose `knowledge_bases` table already exists**, since `registry.ensure`
-    creates it on the one call that finds it absent. So one list runs before the lock is taken.
+    A **memory** verb writes semantic rows of its own, so a store held throughout makes *the
+    handler* wait, and a test built on one proves nothing about the access log. `knowledge_list`
+    writes nothing to `memory.db` of its own — on a store without the registry table it answers from
+    the presence read (`registry.ensure_table`) — so the `call` row is the call's only write there
+    and a held lock isolates it exactly. One list runs before the lock is taken, as the answer the
+    held one is compared against.
 
-    `knowledge_add`, `remove` and `rename` write the registry and sit with the memory verbs, which
-    is why this names `knowledge_list` rather than "a knowledge verb".
+    The row waits in the event writer's queue instead of being dropped, and lands once the lock is
+    released: a lock held for less than a batch's budget costs the log nothing.
     """
     async with open_context(tmp_path) as ctx:
         control = await server._handle_line(ctx, _line("knowledge_list", {}))
@@ -573,100 +561,103 @@ async def test_a_knowledge_list_under_a_held_lock_answers_exactly_as_an_unlogged
             started = time.perf_counter()
             answered = await server._handle_line(ctx, _line("knowledge_list", {}))
             elapsed = time.perf_counter() - started
-        assert answered == control, "the dropped row changed the line a caller reads"
-        assert len(await _call_rows(ctx)) == rows_before, "a contended row must not land"
+        assert answered == control, "the queued row changed the line a caller reads"
+        assert len(await _call_rows(ctx)) == rows_before + 1, "a row queued behind a lock was lost"
     assert elapsed - lateness.seconds < _NO_WAIT_BOUND_SECONDS, (
         f"it waited {elapsed:.3f}s for the lock, {lateness.seconds:.3f}s of it the loop's lateness"
     )
 
 
-@pytest.mark.parametrize("failure", ["closed connection", "raised OSError"])
-async def test_a_call_still_answers_when_the_row_write_fails_for_any_other_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+async def test_a_call_still_answers_when_its_row_s_batch_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Contention is dropped silently and so is everything else, because the alternative is worse.
+    """A failed batch drops the row, because the alternative is worse.
 
-    The row is attempted **after** the handler has committed, so a failure propagating from there
+    The row describes a handler that has **already** committed, so a failure propagating from it
     would answer `internal_error` for a `memory_remember` that is durably in the store: the agent
-    retries and the store gains a duplicate.
-
-    Both causes the done-when names are driven **through the seam**, because that is where the
-    property lives: the private connection closed under the writer, which is what
-    `transactions.finalize` leaves behind after a rollback it could not complete, and an `OSError`
-    from the write itself. Each reaches a different `except` in `record`, and the line a caller
-    reads has to be byte-identical on both.
+    retries and the store gains a duplicate. Driven **through the seam**, because that is where the
+    property lives, with the write itself failing as a full disk does.
     """
+
+    async def _explode(*_args: object, **_keywords: object) -> None:
+        raise aiosqlite.OperationalError("disk I/O error")
+
     async with open_context(tmp_path) as ctx:
         control = await server._handle_line(ctx, _line("knowledge_list", {}))
         rows_before = len(await _call_rows(ctx))
-        if failure == "closed connection":
-            await ctx.access_log.close()
-        else:
-
-            async def _explode(*_args: object, **_keywords: object) -> None:
-                raise OSError("no space left on device")
-
-            monkeypatch.setattr(access_log, "log_event", _explode)
-        answered = await server._handle_line(ctx, _line("knowledge_list", {}))
+        monkeypatch.setattr(event_writer, "insert_events", _explode)
+        with caplog.at_level(logging.ERROR, logger="zikaron.service"):
+            answered = await server._handle_line(ctx, _line("knowledge_list", {}))
+            await ctx.events.flushed()
+        monkeypatch.undo()
         assert answered == control
         assert len(await _call_rows(ctx)) == rows_before
+    assert any("dropped" in record.getMessage() for record in caplog.records)
 
 
-async def test_a_closed_connection_stops_the_log_rather_than_being_reopened(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+async def test_a_run_of_failed_batches_is_reported_once_until_a_batch_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """One noisy failure over one quiet wrong answer, and a restart is what restores it.
+    """*Logged once, until the next batch lands* — both halves, which only two runs tell apart.
 
-    Reopening would retry against a store whose transaction state could not be repaired. The service
-    log says so **once**: a full disk fails every call, so a line per call floods the log while one
-    line ever hides the recovery.
+    A full disk fails every batch, so a line per batch floods the log while one line ever hides the
+    recovery. Three failures, a batch that lands, then one more failure: two lines, not four and
+    not one.
     """
+
+    async def _explode(*_args: object, **_keywords: object) -> None:
+        raise aiosqlite.OperationalError("disk I/O error")
+
     async with open_context(tmp_path) as ctx:
-        log = AccessLog(_connection=await _closed_connection(ctx))
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            for _attempt in range(3):
-                await log.record(
+            monkeypatch.setattr(event_writer, "insert_events", _explode)
+            for _ in range(3):
+                ctx.access_log.record(
                     origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
                 )
-        assert await _call_rows(ctx) == []
-    assert len(caplog.records) == 1, "the log names the stop once, not once per call"
+                await ctx.events.flushed()
+            monkeypatch.undo()
+            ctx.access_log.record(
+                origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
+            )
+            await ctx.events.flushed()
+            monkeypatch.setattr(event_writer, "insert_events", _explode)
+            ctx.access_log.record(
+                origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
+            )
+            await ctx.events.flushed()
+            monkeypatch.undo()
+        assert len(await _call_rows(ctx)) == 1, "the middle row is what clears the latch"
+    messages = [
+        record.getMessage() for record in caplog.records if "dropped" in record.getMessage()
+    ]
+    assert len(messages) == 2, f"the latch reported {len(messages)} times: {messages}"
 
 
-async def test_the_stop_is_reported_even_after_a_transient_failure_latched(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+async def test_a_batch_refused_the_lock_at_its_budget_drops_its_rows_and_says_so_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The realistic path to a stopped log runs *through* a latched transient failure.
-
-    A driver error on the row that is not contention reports once and latches. `finalize` then
-    closes it behind that, having failed to roll back, so **the stop arrives on the next call** —
-    and a stop going through the same latch would find it already set and say nothing. The last line
-    in the service log would then read as transient while the access log was off for good.
-
-    Which is why the stop branch does not use the latch: it can fire at most once by construction,
-    since `record` returns at its first line once the connection is `None`.
-    """
+    """Contention is not silent: a row waits for the lock, so a lock that outlasts a whole budget is
+    not routine. Two batches refused in a row log one line; the rows they held never land."""
+    monkeypatch.setattr(ddl, "BUSY_TIMEOUT_MS", 200)
     async with open_context(tmp_path) as ctx:
-        # No `sqlite_errorcode`, so `is_contention` is false: a constructed driver error is not
-        # contention by definition, which is what makes this the reported branch.
-        async def _explode(*_args: object, **_keywords: object) -> None:
-            raise aiosqlite.OperationalError("disk I/O error")
-
-        monkeypatch.setattr(access_log, "log_event", _explode)
+        await ctx.events.flushed()
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            await ctx.access_log.record(
-                origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
-            )
-            # What `finalize` leaves behind when its own rollback could not complete. The connection
-            # it replaces is closed here rather than abandoned, since this test substitutes what
-            # `finalize` would have done to the original.
-            await ctx.access_log.close()
-            ctx.access_log._connection = await _closed_connection(ctx)
-            await ctx.access_log.record(
-                origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
-            )
-        messages = [record.getMessage() for record in caplog.records]
-    assert len(messages) == 2, f"the stop was swallowed by the transient latch: {messages}"
-    assert "has stopped" in messages[1]
+            async with _write_lock_held(ctx):
+                for _ in range(2):
+                    ctx.access_log.record(
+                        origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
+                    )
+                    await ctx.events.flushed()
+        assert await _call_rows(ctx) == []
+        ctx.access_log.record(
+            origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
+        )
+        assert len(await _call_rows(ctx)) == 1, "a batch after the lock clears lands"
+    messages = [
+        record.getMessage() for record in caplog.records if "dropped" in record.getMessage()
+    ]
+    assert len(messages) == 1, f"the latch reported {len(messages)} times: {messages}"
 
 
 def _spec_demanding_an_absent_field() -> dict[EventKind, EventSpec]:
@@ -689,21 +680,19 @@ async def test_a_refused_payload_drops_one_row_and_leaves_the_log_running(
 ) -> None:
     """A payload the contract refuses says nothing about the next row, so the log keeps going.
 
-    `schema.md` puts a non-contention failure under *dropped and logged once until the next row
-    succeeds*, and reserves *stops* for the connection being closed. Both raise `ValueError`, which
-    is why the payload is validated **before** the transaction: inside it the two would be one
-    `except`, and one bad payload would switch the log off for the service's lifetime.
+    Validated when the row is built, before it is queued, so one bad payload drops its own row and
+    never fails the batch it would have joined.
     """
     async with open_context(tmp_path) as ctx:
-        monkeypatch.setattr(access_log, "EVENT_SPECS", _spec_demanding_an_absent_field())
+        monkeypatch.setattr(memory_records, "EVENT_SPECS", _spec_demanding_an_absent_field())
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            await ctx.access_log.record(
+            ctx.access_log.record(
                 origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
             )
+        monkeypatch.undo()
         assert await _call_rows(ctx) == []
         assert len(caplog.records) == 1
-        monkeypatch.undo()
-        await ctx.access_log.record(
+        ctx.access_log.record(
             origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
         )
         assert len(await _call_rows(ctx)) == 1, "a refused payload must not stop the log"
@@ -712,19 +701,18 @@ async def test_a_refused_payload_drops_one_row_and_leaves_the_log_running(
 async def test_a_stopped_log_says_nothing_about_a_payload_it_would_have_refused(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A log that has stopped writes nothing and has already said so once — including this.
+    """A stopped log writes nothing and says nothing — including about a payload it would refuse.
 
-    Which is why the payload is validated *after* the connection check rather than before it: ahead
-    of it, a stopped writer would answer a contract disagreement with a second line in the service
-    log, from a writer the design says is silent.
+    Which is why the payload is validated *after* the stopped check rather than before it: ahead of
+    it, a log that is off would answer a contract disagreement with a line in the service log.
     """
     async with open_context(tmp_path) as ctx:
-        await ctx.access_log.close()
-        monkeypatch.setattr(access_log, "EVENT_SPECS", _spec_demanding_an_absent_field())
+        stopped = AccessLog(None)
+        monkeypatch.setattr(memory_records, "EVENT_SPECS", _spec_demanding_an_absent_field())
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            await ctx.access_log.record(
-                origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
-            )
+            stopped.record(origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0)
+        monkeypatch.undo()
+        assert await _call_rows(ctx) == []
     assert caplog.records == [], "a stopped log reported a payload it never tried to write"
 
 
@@ -741,139 +729,36 @@ async def test_a_second_distinct_failure_is_reported_once_the_latch_has_cleared(
     broken = _spec_demanding_an_absent_field()
     async with open_context(tmp_path) as ctx:
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            monkeypatch.setattr(access_log, "EVENT_SPECS", broken)
-            await ctx.access_log.record(
+            monkeypatch.setattr(memory_records, "EVENT_SPECS", broken)
+            ctx.access_log.record(
                 origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
             )
             monkeypatch.undo()
-            await ctx.access_log.record(
+            ctx.access_log.record(
                 origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
             )
-            monkeypatch.setattr(access_log, "EVENT_SPECS", broken)
-            await ctx.access_log.record(
+            monkeypatch.setattr(memory_records, "EVENT_SPECS", broken)
+            ctx.access_log.record(
                 origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
             )
+            monkeypatch.undo()
         assert len(await _call_rows(ctx)) == 1, "the middle call is what clears the latch"
     messages = [record.getMessage() for record in caplog.records]
     assert len(messages) == 2, f"the second failure was swallowed by a stale latch: {messages}"
 
 
-async def test_a_failure_no_layer_named_closes_the_connection_it_abandons(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The stop branch is reachable with the connection still **open**, and then it owns closing it.
-
-    `aiosqlite`'s worker thread is not a daemon, so a connection dropped by reference alone keeps
-    the interpreter alive at exit with nothing printed. The usual way in is a connection `finalize`
-    has already closed, where there is nothing to close; this drives the other way in — an exception
-    below that is neither an `aiosqlite.Error` nor a payload the contract refused.
-    """
-    async with open_context(tmp_path) as ctx:
-        connection = ctx.access_log._connection
-        assert connection is not None
-
-        async def _explode(*_args: object, **_keywords: object) -> None:
-            raise ValueError("a failure no layer below named")
-
-        monkeypatch.setattr(access_log, "log_event", _explode)
-        with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            await ctx.access_log.record(
-                origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
-            )
-        assert ctx.access_log._connection is None, "the log did not stop"
-        # The type, not the message. `ValueError` is what makes the closed-connection case reach the
-        # stop branch at all; were a release to move it under `aiosqlite.Error` — `sqlite3` raises
-        # `ProgrammingError` for this — that case would latch and retry instead, and the log would
-        # never stop. This is one of the two tests that would then say so.
-        with pytest.raises(ValueError):  # noqa: PT011 — the type is the assertion; see above
-            await connection.execute("SELECT 1")
-    assert [record.getMessage() for record in caplog.records] == [
-        "the access log has stopped; no further call events"
-    ]
-
-
-async def test_a_call_queued_behind_a_close_drops_its_row_without_reporting(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An orderly shutdown must not be logged as a failure.
-
-    Three calls interleave: one holding the lock mid-write, `close` waiting behind it, and a second
-    `record` waiting behind that. Read before the lock instead, the third would carry the handle
-    `close` went on to shut and would report the stop — a traceback in the service log for a clean
-    teardown, on every shutdown that catches a call in flight.
-    """
-    holding = asyncio.Event()
-    release = asyncio.Event()
-
-    async def _slow(
-        db: aiosqlite.Connection,
-        *,
-        ctx: EventOrigin,
-        detail: EventDetail,
-        memory_uuid: str | None,
-    ) -> None:
-        holding.set()
-        await release.wait()
-        await log_event(db, ctx=ctx, detail=detail, memory_uuid=memory_uuid)
-
-    async with open_context(tmp_path) as ctx:
-        rows_before = len(await _call_rows(ctx))
-        monkeypatch.setattr(access_log, "log_event", _slow)
-        with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            first = asyncio.create_task(
-                ctx.access_log.record(
-                    origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
-                )
-            )
-            await holding.wait()
-            closing = asyncio.create_task(ctx.access_log.close())
-            # One loop turn each, so the lock's waiters queue in this order rather than in whichever
-            # order the gather below happens to start them.
-            await asyncio.sleep(0)
-            queued = asyncio.create_task(
-                ctx.access_log.record(
-                    origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
-                )
-            )
-            await asyncio.sleep(0)
-            release.set()
-            await asyncio.gather(first, closing, queued)
-        monkeypatch.undo()
-        assert len(await _call_rows(ctx)) == rows_before + 1, "the in-flight row was lost"
-    assert caplog.records == [], "a clean close was reported as a failure"
-
-
 async def test_two_concurrent_calls_each_get_their_row(tmp_path: Path) -> None:
-    """One writer at a time on the private connection, because the three statements interleave.
-
-    `record` is awaited from every client connection's task and yields at `BEGIN`, the `INSERT` and
-    `COMMIT`. Without the lock: A begins, B begins *inside* A's transaction and fails with
-    `SQLITE_ERROR` — not contention, so it reports — and B's rollback discards **A's** row along
-    with its own, leaving two calls, no rows and a log line blaming the disk. Two typed
-    `zikaron knowledge` commands, or a person's CLI beside an agent's session, reach it.
-    """
+    """Two calls recorded together land together: two typed `zikaron knowledge` commands, or a
+    person's CLI beside an agent's session, reach it."""
     async with open_context(tmp_path) as ctx:
-        await asyncio.gather(
-            *(
-                ctx.access_log.record(
-                    origin=EventOrigin(session_id="s1", client_kind="mcp", op_id=f"op{index}"),
-                    method="knowledge_list",
-                    refused=None,
-                    duration_ms=1.0,
-                )
-                for index in range(2)
+        for index in range(2):
+            ctx.access_log.record(
+                origin=EventOrigin(session_id="s1", client_kind="mcp", op_id=f"op{index}"),
+                method="knowledge_list",
+                refused=None,
+                duration_ms=1.0,
             )
-        )
         assert len(await _call_rows(ctx)) == 2
-
-
-async def _closed_connection(ctx: ServiceContext) -> aiosqlite.Connection:
-    """A connection to this store that has already been closed — `finalize`'s own end state."""
-    connection, _inode = await open_connection(
-        ctx.store.path, pragmas=ddl.ACCESS_LOG_PRAGMAS, existing_only=True
-    )
-    await connection.close()
-    return connection
 
 
 async def test_a_second_failure_while_the_latch_holds_is_not_logged_again(
@@ -889,62 +774,62 @@ async def test_a_second_failure_while_the_latch_holds_is_not_logged_again(
     """
     async with open_context(tmp_path) as ctx:
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            monkeypatch.setattr(access_log, "EVENT_SPECS", _spec_demanding_an_absent_field())
+            monkeypatch.setattr(memory_records, "EVENT_SPECS", _spec_demanding_an_absent_field())
             for _ in range(3):
-                await ctx.access_log.record(
+                ctx.access_log.record(
                     origin=_origin(), method="knowledge_list", refused=None, duration_ms=1.0
                 )
+            monkeypatch.undo()
         assert not await _call_rows(ctx), "the premise: every one of the three failed"
     messages = [record.getMessage() for record in caplog.records]
     assert len(messages) == 1, f"the latch let a flood through: {messages}"
 
 
-async def test_a_failing_access_log_close_is_logged_and_does_not_stop_the_store_closing(
+async def test_a_failing_event_writer_close_is_logged_and_does_not_stop_the_store_closing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Startup cleanup attempts **both** closes, whichever of them fails.
 
     `_close_after_failed_startup` runs while a construction failure is being handled, and its own
     docstring promises each close is attempted and each failure logged rather than replacing the
-    first. The access-log arm is the one nothing reached: a close that raises there would, without
-    the guard, skip the store close entirely and leave a connection open behind a service that never
-    started — and the caller's bare `raise` would surface *this* exception instead of the one worth
-    diagnosing.
+    first. A writer close that raised there would, without the guard, skip the store close entirely
+    and leave a connection open behind a service that never started — and the caller's bare `raise`
+    would surface *this* exception instead of the one worth diagnosing.
     """
     async with open_context(tmp_path) as ctx:
         closed: list[str] = []
         real_store_close = Store.close
 
-        async def _explode(_self: AccessLog) -> None:
-            raise OSError("cannot close the access log")
+        async def _explode(_self: EventWriter) -> None:
+            raise OSError("cannot close the event writer")
 
         async def _record_store_close(store: Store) -> None:
             closed.append("store")
             await real_store_close(store)
 
-        # Patched on the classes rather than the instances, because `AccessLog` is slotted and an
-        # instance attribute cannot be set on it at all — a failure that reads as a typo in the
-        # attribute name. `Store` is not, and is patched the same way only for symmetry.
-        monkeypatch.setattr(AccessLog, "close", _explode)
+        # Patched on the classes rather than the instances, because `EventWriter` is slotted and
+        # an instance attribute cannot be set on it at all. `Store` is patched the same way only
+        # for symmetry.
+        monkeypatch.setattr(EventWriter, "close", _explode)
         monkeypatch.setattr(Store, "close", _record_store_close)
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
-            await service_context._close_after_failed_startup(ctx.store, ctx.access_log)
+            await service_context._close_after_failed_startup(ctx.store, ctx.events)
         # Before leaving the fixture, which closes both itself and would otherwise meet `_explode`
         # on the way out — a teardown failure that has nothing to say about what is under test.
         monkeypatch.undo()
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any("failed to close the access log" in message for message in messages), messages
-    assert closed == ["store"], "the store close was skipped by the access log's failure"
+    assert any("failed to close the event writer" in message for message in messages), messages
+    assert closed == ["store"], "the store close was skipped by the event writer's failure"
 
 
-async def test_startup_cleanup_with_no_access_log_closes_the_store_and_says_nothing(
+async def test_startup_cleanup_with_no_event_writer_closes_the_store_and_says_nothing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`None` is a real argument here: the log is opened after the store, so a failure between the
-    two arrives with one to close and not the other. Skipping straight to the store is the whole
-    behaviour, and a cleanup that spoke about a log that was never opened would send its reader
-    looking for a connection that does not exist."""
+    """`None` is a real argument here: the writer is opened after the store, so a failure between
+    the two arrives with one to close and not the other. Skipping straight to the store is the
+    whole behaviour, and a cleanup that spoke about a writer that was never opened would send its
+    reader looking for a connection that does not exist."""
     async with open_context(tmp_path) as ctx:
         with caplog.at_level(logging.ERROR, logger="zikaron.service"):
             await service_context._close_after_failed_startup(ctx.store, None)

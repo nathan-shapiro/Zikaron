@@ -40,8 +40,10 @@ MEMBER = ("proto codegen also fails locally", "the same compiler drift shows up 
 async def set_long_term(ctx: ServiceContext, uuid: str) -> None:
     """Lift one row's tier directly, which is what `promote` exists to do and no test may call yet.
 
-    A planning fixture needs long-term rows to exist before any consolidation verb has run.
+    A planning fixture needs long-term rows to exist before any consolidation verb has run. Settled
+    first, per `coding-standards.md` §4.
     """
+    await ctx.events.flushed()
     await ctx.store.connection.execute(
         "UPDATE memory SET tier = 'long_term' WHERE uuid = ?", (uuid,)
     )

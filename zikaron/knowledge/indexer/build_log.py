@@ -12,12 +12,12 @@ running …` stays that rather than becoming a chained driver error. The build's
 answer; the row is the audit. That is the same trade the access log takes — losing an audit row is a
 measurement gap, corrupting a caller's answer is not — applied to both writers rather than one.
 
-**This writer waits where the access log refuses to, and the asymmetry is the point.** `call`
-declines to wait because a caller is holding a response; a build has no latency budget — it has just
-spent minutes — and this row is the only record of those minutes. So the write polls for the write
-lock for the primitive's whole budget, `ddl.BUSY_TIMEOUT_MS`, and swallows contention only after
-it: the row is dropped by continuous contention for that whole budget, not by the service happening
-to be mid-write.
+**This writer waits for the lock on the build's own path, where the access log waits off a
+caller's.** A `call` row is posted, so no response waits for it; a build has no latency budget — it
+has just spent minutes — and this row is the only record of those minutes. So the write polls for
+the write lock for the primitive's whole budget, `ddl.BUSY_TIMEOUT_MS`, and swallows contention only
+after it: the row is dropped by continuous contention for that whole budget, as a `call` row is,
+not by the service happening to be mid-write.
 """
 
 import sys

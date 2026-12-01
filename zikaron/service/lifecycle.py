@@ -14,6 +14,7 @@ import asyncio
 import errno
 import fcntl
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -29,6 +30,8 @@ from zikaron.core.indexing.encoder import BackgroundLoadedEncoder
 from zikaron.service import diagnostics, log, ownership, security
 from zikaron.service.context import ServiceContext
 from zikaron.service.server import RunningServer
+
+_LOGGER = logging.getLogger("zikaron.service")
 
 #: `architecture.md` §Lifecycle: "a background task polls every 30 s."
 IDLE_POLL_INTERVAL_SECONDS = 30.0
@@ -206,6 +209,28 @@ async def stop_on_encoder_failure(
     await asyncio.Event().wait()
 
 
+async def stop_on_event_writer_failure(
+    ctx: ServiceContext, server: RunningServer, sock_path: Path
+) -> None:
+    """Wait for the event writer's task to end outside shutdown, and stop the process if it does.
+
+    The state the load watch exists to end, reached another way: with no event writer, no memory
+    read verb can answer, while `health()` goes on answering ready and start-if-absent never
+    replaces a server still listening. Stopping is what lets the next request spawn a service whose
+    writer runs. The task's own exception is logged first, with its traceback, since the stop
+    line's reason names no cause.
+    """
+    failure = await ctx.events.failed()
+    _LOGGER.error("the event writer stopped", exc_info=failure)
+    log.log_self_stop(
+        reason="event_writer_failed",
+        store_dir=ctx.store.path.parent,
+        idle_seconds=ctx.activity.idle_for(),
+    )
+    unlink_if_still_bound(sock_path, socket_inode=server.socket_inode)
+    await server.shut_down()
+
+
 def unlink_if_still_bound(sock_path: Path, *, socket_inode: int) -> None:
     """Remove `sock_path` only while it still names the socket this process bound: a path that is
     gone, or names another file, is no longer this process's to remove. Every stop goes through
@@ -213,9 +238,9 @@ def unlink_if_still_bound(sock_path: Path, *, socket_inode: int) -> None:
 
     An inode number tells two files apart only while the first still holds it, since a freed one
     can go straight to the next file made. The listener holds its socket's inode until it closes,
-    so the comparison is sound on the paths that unlink before the close — the idle poll, a signal
-    and a failed load. The forced exit and a failed setup's cleanup unlink after it, where a file
-    made at the path in between could be taken for this one.
+    so the comparison is sound on the paths that unlink before the close — the idle poll, a signal,
+    a failed load and the event writer's end. The forced exit and a failed setup's cleanup unlink
+    after it, where a file made at the path in between could be taken for this one.
     """
     if not _path_now_differs(sock_path, from_inode=socket_inode):
         sock_path.unlink(missing_ok=True)

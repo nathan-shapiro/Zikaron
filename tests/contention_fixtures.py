@@ -10,13 +10,17 @@ import contextlib
 import json
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Final
 
+import aiosqlite
 import pytest
 
-from zikaron.core.store import ddl
-from zikaron.service import server
+from zikaron.core.records import memory as memory_records
+from zikaron.core.records.memory import EventRow
+from zikaron.core.store import ddl, transactions
+from zikaron.service import event_writer, server
 from zikaron.service.context import ServiceContext
 
 
@@ -112,3 +116,36 @@ def error_of(response: dict[str, object]) -> tuple[int, dict[str, object]] | Non
     data = error.get("data", {})
     assert isinstance(data, dict)
     return int(error["code"]), data
+
+
+#: How long a test waits for an event it is driving before calling it a hang: far above any stall
+#: of the process (`coding-standards.md` §4).
+WATCHDOG_SECONDS: Final = 10.0
+
+
+async def until(predicate: Callable[[], bool]) -> None:
+    """Wait for `predicate`, polled on the loop, under the watchdog."""
+    async with asyncio.timeout(WATCHDOG_SECONDS):
+        while not predicate():
+            await asyncio.sleep(0.005)
+
+
+@contextlib.contextmanager
+def event_batches(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[str]]]:
+    """Record, per transaction the event writer begins, the kinds of the rows it inserted: a batch
+    is listed once it has asked for the write lock, before it holds it."""
+    batches: list[list[str]] = []
+    real_transaction = transactions.in_one_transaction
+    real_insert = memory_records.insert_events
+
+    async def counted(db: aiosqlite.Connection, work: object, **options: object) -> object:
+        batches.append([])
+        return await real_transaction(db, work, **options)  # type: ignore[arg-type]
+
+    async def recorded(db: aiosqlite.Connection, rows: Sequence[EventRow]) -> None:
+        batches[-1].extend(row.detail.kind.value for row in rows)
+        await real_insert(db, rows)
+
+    monkeypatch.setattr(event_writer, "in_one_transaction", counted)
+    monkeypatch.setattr(event_writer, "insert_events", recorded)
+    yield batches

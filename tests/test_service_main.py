@@ -193,7 +193,11 @@ def test_the_idle_poll_is_given_the_holds_sign_of_life(monkeypatch: pytest.Monke
     async def _idle_self_stop(*_args: object, **kwargs: object) -> None:
         given.update(kwargs)
 
+    async def _no_writer_watch(*_args: object) -> None:
+        return None
+
     monkeypatch.setattr(lifecycle, "idle_self_stop", _idle_self_stop)
+    monkeypatch.setattr(lifecycle, "stop_on_event_writer_failure", _no_writer_watch)
     hold = ownership.StoreHold(-1)
 
     async def _build_and_run() -> None:
@@ -331,10 +335,11 @@ async def test_a_failure_after_both_tasks_exist_still_cancels_and_awaits_every_o
 
     assert not sock_path.exists()
     # idle self-stop, the deferred-load watch (this store already exists, so `assemble` took the
-    # open path and left a load running), and the signal wait. Counted exactly rather than
-    # loosely: the point of this test is that *every* task created reaches a terminal state, and
-    # a count that tolerated extras would silently stop covering the next one added.
-    assert len(observed_tasks) == 3
+    # open path and left a load running), the event writer's watch, and the signal wait. Counted
+    # exactly rather than loosely: the point of this test is that *every* task created reaches a
+    # terminal state, and a count that tolerated extras would silently stop covering the next one
+    # added.
+    assert len(observed_tasks) == 4
     for task in observed_tasks:
         assert task.done(), f"{task} was left running after run() propagated its failure"
 
