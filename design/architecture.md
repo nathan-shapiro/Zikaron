@@ -1291,7 +1291,7 @@ rather than arbitrary exception text.
 **The instruction push's chain** (`hook/instruction_push.py`; `design/harness.md` §"Agent teams") is the
 prompt path's with three differences, each because a tool call waits on it and an agent inside a
 session cannot relay a notice to the operator. It runs only after its gate finds a marker, claims the
-marker by unlinking it before anything else, checks the session as the prompt path does, and then
+marker by renaming it before anything else, checks the session as the prompt path does, and then
 reads the instruction from the transcript: an
 agent with an `agent_id` and no readable record of its definition, or a transcript not shaped as
 measured, writes one `instruction_unread` line and stops. It then **connects only to a service already
