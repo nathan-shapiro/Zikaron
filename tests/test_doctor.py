@@ -299,8 +299,8 @@ class TestTheCommand:
     real cache would otherwise redden a test about exit codes.
     """
 
-    @staticmethod
     @pytest.fixture(autouse=True)
+    @staticmethod
     def _empty_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setenv(FASTEMBED_CACHE_VARIABLE, str(tmp_path / "cache"))
 
