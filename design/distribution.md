@@ -49,6 +49,14 @@ would mean supporting a year-stale pinned `onnxruntime` on two of three interpre
 failure on the third.** That is a maintenance commitment to somebody else's abandoned build, not a
 missing wheel we could work around.
 
+**Supported Python means one of the tested versions: 3.12, 3.13, 3.14.** That is exactly
+`check-matrix.sh`'s `minors`, and `tests/test_ci_workflow.py` ties CI's jobs to that list.
+`requires-python` is a floor with no cap; `pyproject.toml` says why. **3.15 is not supported yet.** `onnxruntime` publishes no `cp315` wheel
+and no sdist, on PyPI or on its nightly feed, so the resolve fails. With that package absent,
+Zikaron's own code passes ruff and mypy on 3.15 and every test that does not need the embedder
+passes (`research/python-315-install-probe.md`, 2026-11-30). 3.15 is added to the matrix and to CI
+once `uv pip compile pyproject.toml --python-version 3.15` resolves.
+
 ---
 
 ## 2. Acquisition
@@ -57,10 +65,10 @@ missing wheel we could work around.
 
 ```bash
 # Recommended. `--managed-python` is not optional — see below.
-uv tool install --managed-python zikaron
+uv tool install --managed-python --python 3.14 zikaron
 
 # The same from the repository, for a version that has not been released.
-uv tool install --managed-python git+https://github.com/nathan-shapiro/Zikaron.git
+uv tool install --managed-python --python 3.14 git+https://github.com/nathan-shapiro/Zikaron.git
 
 # Alternative: a source checkout and a host interpreter.
 git clone https://github.com/nathan-shapiro/Zikaron.git && cd Zikaron
@@ -113,6 +121,19 @@ command carried no such flag. Round 2: the fix then rested on `uv python find --
 which **never downloads by design** — so "it refuses" said nothing about whether `uv tool install`
 would go on to fetch. **A measurement taken under one command licenses no claim about another**, and
 the corpus had written that rule down one round before breaking it again.)*
+
+**`--python 3.14` names the newest supported version, not the only one**; 3.12 and 3.13 are
+supported equally (§1). Without the flag, uv builds on the newest CPython it can download, and that
+moves every October to a release Zikaron's native dependencies may not have caught up with. On
+2026-11-30 that release was 3.15.2, where the documented command without the flag fails to resolve
+(§1). **The package cannot fix this, because uv ignores the upper bound of `requires-python`.**
+Measured with uv 0.13.10 (`research/python-315-install-probe.md` §4): a wheel declaring `<3.15`
+was installed onto 3.15.2, without a word, by `uv tool install --managed-python` and by `uv pip
+install`. This matches uv's documentation. pip honors the bound, so a cap would have reached only
+the host-Python path, and there, once 3.15 wheels exist, it would hold pip on 3.15 to the last
+uncapped release. The command is the one place the choice can be made. Measured as documented,
+against empty uv directories: it downloaded `cpython-3.14.10`, installed, and `sqlite_vec` loads
+there. **`tests/test_check_gate.py` ties the flag to the newest version in `minors`**, so adding a version to the matrix fails the gate until the documented command moves too.
 
 **Why install-time only, never at call time.** `uv run`/`uvx` cost **+20 ms per invocation** (probe note
 §7), and `zikaron-hook` runs once per user message. That budget is the one this design has repeatedly

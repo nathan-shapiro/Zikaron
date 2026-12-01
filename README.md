@@ -131,7 +131,9 @@ and never fails your turn.
   Intel Macs would mean pinning a year-stale `onnxruntime` on two of the three interpreters and a
   hard install failure on the third, and Windows needs a second RPC transport rather than a flag.
   `design/distribution.md` §1 has the detail.
-- **Python 3.12 or newer.** Tested versions: 3.12, 3.13, 3.14.
+- **Python, one of the tested versions: 3.12, 3.13, 3.14.** Each is tested on every change and
+  supported equally. 3.15 does not install yet: `onnxruntime`, which runs the embedding model,
+  publishes no 3.15 build.
 - **A supported harness installed: `kiro-cli` 2.35.1 or newer, on its V3 agent engine, or Claude
   Code.** V3 is kiro-cli 3.0's default; on 2.35, start kiro with `--v3`. Under kiro's older V2
   engine the shipped agents' first tool call asks for permission with nobody to answer it, and
@@ -161,12 +163,12 @@ and never fails your turn.
 
 ```bash
 # Recommended. `--managed-python` is not optional; "Why `uv` is recommended" below says why.
-uv tool install --managed-python zikaron
+uv tool install --managed-python --python 3.14 zikaron
 ```
 
 ```bash
 # The same, from the repository rather than PyPI — for a version that has not been released.
-uv tool install --managed-python git+https://github.com/nathan-shapiro/Zikaron.git
+uv tool install --managed-python --python 3.14 git+https://github.com/nathan-shapiro/Zikaron.git
 ```
 
 Both of those need [`uv`](https://docs.astral.sh/uv/) and **no Python**, which is the point; the
@@ -195,6 +197,12 @@ install uv. Measured, running both forms against empty uv directories: **with** 
 downloaded its own CPython and built the tool environment on it; **without** it, uv used
 `/usr/bin/python3.12` and downloaded nothing. So the plain command hands you the host build on a
 fresh machine, which is the outcome the recommendation exists to avoid.
+
+**`--python 3.14` names the newest supported version, not the only one.** `--python 3.12` and
+`--python 3.13` are supported equally. The flag is there because without it uv builds on the newest
+CPython it can download, and that can be a version Zikaron's dependencies do not support yet. Today
+that version is 3.15, where the install fails with a resolver error about `onnxruntime`. Zikaron
+cannot prevent this itself: uv ignores the upper bound of a package's `requires-python`.
 
 **`uv` is used at install time only.** Zikaron never invokes `uv run` or `uvx` when it runs: the hook
 executes once per message you type, and a resolver in that path costs about 20 ms every time. What

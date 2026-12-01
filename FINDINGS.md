@@ -49,7 +49,7 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 | D33 | Config = two TOML layers (system-wide + `.zikaron` override, per-key amend); `meta` keeps only store-coupled values |
 | D34 | Two harnesses, one implementation: kiro-cli and Claude Code, differences carried as data behind one seam — **amended 2026-10-28 (M41-1)**: kiro-cli means its V3 engine at 2.35.1 or later; V2 is dropped |
 | D35 | Supported platforms = Linux + macOS arm64; Windows out by transport, Intel Macs out on `onnxruntime` |
-| D36 | Obtained by `uv tool install --managed-python zikaron` from PyPI (the flag is load-bearing), host Python still supported; MIT; model fetched never redistributed; semver `0.x`, ~~with an artefact-shape rule~~ — **amended 2026-10-11**: a minor bump means a schema bump, nothing else |
+| D36 | Obtained by `uv tool install --managed-python zikaron` from PyPI (the flag is load-bearing), host Python still supported; MIT; model fetched never redistributed; semver `0.x`, ~~with an artefact-shape rule~~ — **amended 2026-10-11**: a minor bump means a schema bump, nothing else — **amended 2026-11-30**: the command carries `--python 3.14`, the newest of the supported 3.12–3.14, since uv otherwise picks its newest CPython and ignores `requires-python`'s upper bound |
 | D37 | `meta.schema_version` is a supported range; only the service migrates a store forward, in one transaction; nothing migrates back — **amended 2026-10-13 (M39)**: a corpus database is brought forward by whichever process opens it with `memory.db` at version 4 or later, and a corpus schema move moves `memory.db`'s too; a corpus schema version is the `memory.db` version that introduced its shape (corpora go 1 → 4), so a corpus is never ahead of its store |
 | D38 | Guards: deterministic regex-only Claude Code hooks deny find-replace edits (override `#ZIKARON-FORCE #Reason: …`) and nudge a re-read after edits; installed only on request, memory/guards/both; ~~not on kiro~~ — **amended 2026-10-07**: a script run from scratch is judged too, the guard's one file read — **amended 2026-10-11 (M38)**: a `pgrep -f`/`pkill -f` matching its own command is denied too, on `Bash` and `Monitor`, per platform — **amended 2026-10-29 (M41-2)**: both guards on kiro's shell tool, a deny on stderr with exit 2, no re-read nudge there; the guard's harness is its `--harness` argument |
 | D39 | Code knowledge: primitives, no workflow — a command classifies a module's per-source-file documents and removes or moves what that implies, a skill has the agent spawn documenters for the rest until the command reports it up to date; K14 front matter on every document; forward `Depends on:` lines only; on demand; corpus `git_mode: off` (operator, 2026-10-14; `design/code-knowledge.md`) — **amended 2026-10-16**: under Claude Code a background orchestrator subagent runs the loop — the session spawns it since **2026-10-21 (M40-5)**, where the skill had forked to it; one corpus per module; the documenter and orchestrator hold Zikaron's tools — **amended 2026-10-20 (M40-4)**: under Claude Code a search of a documented module is followed by one line naming its knowledge bases, at most once per agent each `retrieval.knowledge_reminder_interval` — **amended 2026-10-29 (M41-2)**: under kiro too the session spawns the orchestrator, and waits for it |
@@ -57,54 +57,32 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 ## Current state — resume here
 
 **M0–M43, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #39 as
-`43d34fc`. Each milestone's record is in `FINDINGS-archive.md` — from M40 on, §"M<N> as built" —
-and its brief in `design/build-plan.md`; the Warp evaluation's results are in
-`research/m40-evaluation.md` §4–§6.
+`43d34fc`, and since then the planner's allow rule with the escaped document name, a fix, through
+PR #41 as `ec8c844`. Each milestone's record is in `FINDINGS-archive.md` — from M40 on, §"M<N> as
+built", and the fix's in §"The planner's allow rule as built" — and its brief in
+`design/build-plan.md`; the Warp evaluation's results are in `research/m40-evaluation.md` §4–§6.
 
-**Release.** `0.4.3` is released (tag `v0.4.3` on `43d34fc`, 2026-11-23), a patch carrying M43.
-The planner-allow commit sets `0.4.4`, a patch, for the operator to tag (operator, 2026-11-29);
-after the tag, the tree moves to `0.4.5.dev0`. A minor bump means a `meta.schema_version` bump and
-nothing else (D36, `design/distribution.md` §3).
+**Release.** `0.4.4` is released (tag `v0.4.4` on `ec8c844`, 2026-11-29), a patch carrying the
+planner's allow rule; the tree carries `0.4.5.dev0`. A minor bump means a `meta.schema_version`
+bump and nothing else (D36, `design/distribution.md` §3).
 
-**Owed from M43, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic
-through `/feedback`. The four projects that run this `.venv` were re-installed for M43's hooks on
-2026-11-23; the installer writes into other projects, so an agent here asks before running it.
+**Owed, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic through
+`/feedback`.
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
 2026-10-13), and chosen from §"Owed work". **Next: the next milestone, chosen from there with the
 operator.**
 
-**In progress: the planner's allow rule** (operator, 2026-11-29: *"let's then start working on a
-proper fix you proposed"*). The install pre-approves no shell command, so under auto mode the
-classifier decides the orchestrator's planner call, and in `~/Memory` on 2026-11-29 it refused
-`--apply` as destructive — the first refusal among the planner `--apply` calls in this machine's
-transcripts that record what decided them (`research/planner-allow-rule.md`).
-A narrow allow rule stands under auto mode and reaches a subagent's calls, measured: with
-`~/Memory`'s hand-added rule every planner call was the rule's to decide, not the classifier's
-(`research/planner-allow-rule.md`). Plan:
-1. **Done**: worktree `~/Zikaron-planner-allow` on `planner-allow-rule`, its own `.venv`; it
-   carries this tree's uncommitted `0.4.4.dev0` and FINDINGS edits too, to be staged here before
-   the pull.
-2. **Done**: a Claude Code memory install adds `Bash(<venv>/bin/zikaron code-knowledge plan *)` to
-   `permissions.allow`, withheld under `--no-trust-tools` with a note; tests, and the stale live
-   settings test brought up to M43's triggers.
-3. **Done**: `design/code-knowledge.md` §5.2, `design/harness.md`'s gates and install rows,
-   `README.md`, the flag's help and the Claude Code skill's permissions paragraph.
-4. **Done**: measured from `~/Memory`'s re-run, which needs no scratch run since its rule is the
-   installer's text.
-5. **Done, folded in** (operator, 2026-11-29: *"Let's fold option 3 into the PR"*): Claude Code
-   refuses a subagent's `Write` of a Markdown file named `report…`, `summary…`, `findings…` or
-   `analysis…`, before any rule (`research/planner-allow-rule.md`), so such a source's document
-   takes one more leading underscore than the source (`design/code-knowledge.md` §3.2,
-   `core/code_knowledge/layout.py`), and one at the unescaped name is moved.
-6. **Gate green, the live check passed** (`research/planner-allow-rule.md` §"The live check"),
-   **and the review APPROVED** (`reviews/planner-allow-rule-review.md`); lands through its pull
-   request, as `0.4.4`. **`~/Memory` runs the worktree's `.venv` since that check** (operator,
-   2026-11-29), installed with `--force`, so the worktree stays until the merge; then re-install
-   `~/Memory` from this tree's `.venv` with `--force`.
+**Open as PR #42 (`python-315-install`), no release bump: the Python 3.15 install failure**
+(operator, 2026-11-30). `onnxruntime` publishes no `cp315` wheel, uv picks 3.15 when no `--python` is given,
+and uv ignores `requires-python`'s upper bound (`research/python-315-install-probe.md`). D36 is
+amended: the documented command names `--python 3.14` as the newest of the supported 3.12–3.14,
+and `tests/test_check_gate.py` ties it, and every document listing the tested versions, to
+`check-matrix.sh`'s `minors`. The owed half is §"Owed work"'s 3.15 entry.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
-`~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory` and `~/PythonPlayground`; a project that
+`~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and
+`~/api-platform-interview`; a project that
 installs them instructs agents about edits not at all. This repository installs nothing (its
 `.venv` runs the code under development). §3's rules and §9's self-match rule move only on an
 observed command, never on a conceived edge, and never toward evaluating the shell; after any §3
@@ -145,11 +123,12 @@ re-derives it here).
 ### Where the stores are
 
 `<project>/.zikaron/`, one per directory, no global tier. **`~/Trading/LeibaTrader`,
-`~/Dividends`, `~/Memory` and `~/PythonPlayground` run this repository's `.venv`**, an editable
-install, deliberately (operator, 2026-09-30): an uncommitted edit here is live there at their next
-service or MCP start. **`~/Memory` runs the `~/Zikaron-planner-allow` worktree's instead until the
-planner-allow merge** (§"Current state"), so an edit there is live in `~/Memory` meanwhile. **So code is changed in a git worktree with a `.venv` of its own, never in
-this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
+`~/Dividends`, `~/Memory`, `~/PythonPlayground` and `~/api-platform-interview` run this
+repository's `.venv`**, an editable install, deliberately (operator, 2026-09-30): an uncommitted
+edit here is live there at their next service or MCP start; all five were re-installed from it on
+2026-11-29, for `0.4.4`. The evaluation copies under `~/Zikaron-m40/` and `~/Zikaron-m42/` and the
+`~/ZikaronTesting/` scratch projects are installs too, left as their runs recorded them. **So code
+is changed in a git worktree with a `.venv` of its own, never in this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
 working and it will be distractive if zikaron breaks"*); prose may be edited here. Ask a venv
 which code it runs from outside any checkout, or with `-P`: run inside one, `python -c` imports
 that checkout's `zikaron` from the current directory instead. LeibaTrader is the primary real-work
@@ -169,6 +148,12 @@ Nothing here is scoped; each entry says what it is, the fix proposed and what to
 An owed item goes here the moment it is identified. The detail behind each is in
 `FINDINGS-archive.md` §"FINDINGS as it stood before the 2026-10-22 trim" and the notes named.
 
+- **Python 3.15**, once `uv pip compile pyproject.toml --python-version 3.15` resolves, which
+  waits on an `onnxruntime` `cp315` wheel (upstream gives no date, and the 3.14 lag was 121 days;
+  `research/python-315-onnxruntime.md`). Then add 3.15 to `minors` and CI and run the matrix;
+  the version test fails until the documents and the documented `--python` move with it. Not
+  measured: whatever needs the embedder on 3.15. Everything else passes there
+  (`research/python-315-install-probe.md` §3).
 - **The corpus repair pass**: re-seed live long-term records as journal entries (a `--tier
   long_term` option on `m34_gist_replay.py`) and consolidate them in a replay store, judged on
   M34's four bars, before any live store. **Not urgent** (operator, 2026-10-30): Q22's rule binds

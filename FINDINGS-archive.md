@@ -3250,6 +3250,11 @@ Plan:
 
 
 ## References
+- **Zikaron on CPython 3.15 (2026-11-30)** — `research/python-315-install-probe.md` (what fails,
+  the gate on 3.15 without onnxruntime, and which of a `requires-python` cap or `--python` steers
+  uv, measured with uv 0.13.10) and `research/python-315-onnxruntime.md` (onnxruntime's `cp315`
+  status and lag precedent, microsoft/onnxruntime #33271 and #33359; uv's documented disregard of
+  `Requires-Python` upper bounds, docs.astral.sh/uv/pip/compatibility and astral-sh/uv#14110).
 - **The planner's allow rule and the escaped document name (2026-11-29)** —
   `research/planner-allow-rule.md` (what decided each planner `--apply` call, re-derived by
   `experiments/planner_permission_decisions.py`, and the `Write` check read from Claude Code
@@ -7778,6 +7783,40 @@ per tool call and turn"). Lands through its pull request, as `0.4.3`. Owed:
 - **After the merge, re-install the four projects** that run this tree's `.venv`
   (`python -m zikaron.install --project . --harness claude-code --components both` in each, §"Where
   the stores are"): until then their subagents are told of a block nothing delivers.
+
+## The planner's allow rule as built (moved out of FINDINGS 2026-11-29, once it landed through PR #41 as `ec8c844`)
+
+Moved byte-for-byte; "this file" inside it means `FINDINGS.md`. Released as `0.4.4`, tag `v0.4.4`
+on `ec8c844`; `~/Memory` was re-installed from this tree's `.venv` with `--force` the same day.
+
+**In progress: the planner's allow rule** (operator, 2026-11-29: *"let's then start working on a
+proper fix you proposed"*). The install pre-approves no shell command, so under auto mode the
+classifier decides the orchestrator's planner call, and in `~/Memory` on 2026-11-29 it refused
+`--apply` as destructive — the first refusal among the planner `--apply` calls in this machine's
+transcripts that record what decided them (`research/planner-allow-rule.md`).
+A narrow allow rule stands under auto mode and reaches a subagent's calls, measured: with
+`~/Memory`'s hand-added rule every planner call was the rule's to decide, not the classifier's
+(`research/planner-allow-rule.md`). Plan:
+1. **Done**: worktree `~/Zikaron-planner-allow` on `planner-allow-rule`, its own `.venv`; it
+   carries this tree's uncommitted `0.4.4.dev0` and FINDINGS edits too, to be staged here before
+   the pull.
+2. **Done**: a Claude Code memory install adds `Bash(<venv>/bin/zikaron code-knowledge plan *)` to
+   `permissions.allow`, withheld under `--no-trust-tools` with a note; tests, and the stale live
+   settings test brought up to M43's triggers.
+3. **Done**: `design/code-knowledge.md` §5.2, `design/harness.md`'s gates and install rows,
+   `README.md`, the flag's help and the Claude Code skill's permissions paragraph.
+4. **Done**: measured from `~/Memory`'s re-run, which needs no scratch run since its rule is the
+   installer's text.
+5. **Done, folded in** (operator, 2026-11-29: *"Let's fold option 3 into the PR"*): Claude Code
+   refuses a subagent's `Write` of a Markdown file named `report…`, `summary…`, `findings…` or
+   `analysis…`, before any rule (`research/planner-allow-rule.md`), so such a source's document
+   takes one more leading underscore than the source (`design/code-knowledge.md` §3.2,
+   `core/code_knowledge/layout.py`), and one at the unescaped name is moved.
+6. **Gate green, the live check passed** (`research/planner-allow-rule.md` §"The live check"),
+   **and the review APPROVED** (`reviews/planner-allow-rule-review.md`); lands through its pull
+   request, as `0.4.4`. **`~/Memory` runs the worktree's `.venv` since that check** (operator,
+   2026-11-29), installed with `--force`, so the worktree stays until the merge; then re-install
+   `~/Memory` from this tree's `.venv` with `--force`.
 
 ## The milestone recap FINDINGS carried until 2026-11-23 (moved verbatim)
 

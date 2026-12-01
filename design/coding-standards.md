@@ -320,11 +320,14 @@ what it will be told when it is wrong. Public API only; a docstring on a three-l
 **The interpreter is the first dependency, and it is a floor with no cap.** `requires-python` is
 `>=3.12`. The floor is real — the package uses PEP 695 type-parameter syntax, which is 3.12+. A cap is
 deliberately absent: it makes a resolver backsolve to older, possibly broken releases of everything
-else rather than failing with a clear message about the interpreter.
+else rather than failing with a clear message about the interpreter, and uv, the recommended
+installer, ignores an upper bound anyway (`design/distribution.md` §2).
 
 **Tested versions: 3.12, 3.13, 3.14.** "Supported" means "tested", and "tested" means the versions
 `check-matrix.sh` runs — there is no looser sense of the word applied to a Python version anywhere in
-this repository. Adding a version to that script is what makes it supported.
+this repository. Adding a version to that script is what makes it supported, and
+`tests/test_check_gate.py` then holds every document that lists the tested versions, and the install
+command's `--python`, to the new list.
 
 **Every stdlib difference between tested versions lives in `zikaron/service/asyncio_compat.py`, as one
 row per behaviour change, keyed by the version that introduced it.** Nothing else under `zikaron/` or
@@ -334,11 +337,13 @@ which releases changed what; a release that changed nothing needs no row. A diff
 module other than `asyncio` is a decision about where that seam widens, to be taken deliberately —
 not a second compatibility module appearing beside the first.
 
-**A version newer than the tested set is installable and untested.** `>=3.12` means an install on a
-release newer than anything here has run against will succeed, and that is intended: the seam applies
-its newest row, so a further change to a private name it depends on fails loudly at the first shutdown
-rather than being absorbed by a fallback. Refusing such a version at startup was rejected — it is the
-cap above, wearing a different hat.
+**The package does not refuse a version newer than the tested set.** `>=3.12` lets an install on such
+a release go ahead whenever the dependencies have wheels for it, which they may not yet (§1 of
+`design/distribution.md` names the current case). That is intended: the seam applies its newest row,
+so a further change to a private name it depends on fails loudly at the first shutdown rather than
+being absorbed by a fallback. Refusing such a version at startup was rejected — it is the cap above,
+wearing a different hat. The documented install names the newest tested version, so only a user who
+chooses otherwise runs an untested one.
 
 **Deprecations are errors in `check-matrix.sh` only, never in `pyproject.toml`.** The local gate runs
 one interpreter, so a deprecation raised only on a newer version is invisible to it whatever the
