@@ -92,7 +92,7 @@ zikaron-guard = "zikaron.guard.main:main"
 dev = [
     "ruff==0.17.3",
     "mypy==2.3.1",
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-asyncio==1.4.1",
     # Property-based tests, for the places the design states a property rather than a case:

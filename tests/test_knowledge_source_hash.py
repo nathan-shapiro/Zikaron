@@ -446,6 +446,13 @@ class TestAGitThatMisbehaves:
         )
 
 
+def _is(found: os.stat_result, path: Path) -> bool:
+    """Whether `found` describes `path`: a fake `os.fstat` answers for that file alone, since
+    pytest's own output capture calls `os.fstat` while the fake is in place."""
+    known = path.stat()
+    return (found.st_dev, found.st_ino) == (known.st_dev, known.st_ino)
+
+
 class TestTheInProcessRead:
     """The read is of a descriptor that is checked, since the path may change after the check."""
 
@@ -462,27 +469,36 @@ class TestTheInProcessRead:
     def test_a_read_that_fails_is_unverifiable(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        (tmp_path / "a.txt").write_bytes(b"a\n")
+        source = tmp_path / "a.txt"
+        source.write_bytes(b"a\n")
+        real_fstat = os.fstat
 
-        def _failing(_descriptor: int) -> os.stat_result:
-            raise OSError("an I/O error")
+        def _failing(descriptor: int) -> os.stat_result:
+            found = real_fstat(descriptor)
+            if _is(found, source):
+                raise OSError("an I/O error")
+            return found
 
         monkeypatch.setattr(os, "fstat", _failing)
-        hashed = source_hash._blob_hash(str(tmp_path / "a.txt"), _SHA1_WIDTH)
+        hashed = source_hash._blob_hash(str(source), _SHA1_WIDTH)
         assert hashed is SourceState.UNVERIFIABLE
 
     def test_a_file_that_grew_past_the_cap_after_its_stat_is_unverifiable(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        (tmp_path / "a.txt").write_bytes(b"longer than four\n")
+        source = tmp_path / "a.txt"
+        source.write_bytes(b"longer than four\n")
         monkeypatch.setattr(source_hash, "LINK_SOURCE_MAX_BYTES", 4)
         real_fstat = os.fstat
 
         def _as_it_was(descriptor: int) -> os.stat_result:
-            fields = list(real_fstat(descriptor))
+            found = real_fstat(descriptor)
+            if not _is(found, source):
+                return found
+            fields = list(found)
             fields[stat.ST_SIZE] = 1
             return os.stat_result(fields)
 
         monkeypatch.setattr(os, "fstat", _as_it_was)
-        hashed = source_hash._blob_hash(str(tmp_path / "a.txt"), _SHA1_WIDTH)
+        hashed = source_hash._blob_hash(str(source), _SHA1_WIDTH)
         assert hashed is SourceState.UNVERIFIABLE

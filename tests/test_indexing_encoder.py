@@ -102,8 +102,8 @@ class TestTheCacheDirectoryTheLoadPathHandsFastembed:
     would pass for a reason unrelated to the code.
     """
 
-    @staticmethod
     @pytest.fixture
+    @staticmethod
     def relocated_tempdir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         elsewhere = tmp_path / "tempdir"
         elsewhere.mkdir()
