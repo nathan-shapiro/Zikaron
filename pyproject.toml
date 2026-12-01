@@ -108,7 +108,7 @@ dev = [
     "pyyaml==6.0.3",
     # `mypy --strict` covers the tests as well as the package (see `check.sh`), so the parser above
     # needs stubs or the gate fails on the import rather than on anything about the code.
-    "types-PyYAML==6.0.12.20260906",
+    "types-PyYAML==6.0.12.20261122",
     # Tests only. `test_distribution.py` builds the sdist and the wheel and asserts that no
     # evidence directory reached either — the one place the publication sweep's conclusions could
     # be quietly undone, since setuptools' defaults are what exclude them and nothing states that.
