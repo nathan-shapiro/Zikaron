@@ -5,15 +5,16 @@
 inside it, the agent; the gate in front of the tool-call hook tests for a name beginning with its
 own session's id, so a marker opens that session's gate and no other.
 
-**Claiming is unlinking.** Every hook of a parallel tool batch is its own process, and `unlink`
-succeeds for exactly one of them, so an instruction is pushed at most once however many calls race
-for its marker.
+**Claiming is a rename.** Every hook of a parallel tool batch is its own process, and renaming the
+marker succeeds for exactly one of them, so an instruction is pushed at most once however many
+calls race for it.
 """
 
 import contextlib
 import os
 import re
 import stat
+import threading
 from pathlib import Path
 from typing import Final
 
@@ -61,11 +62,23 @@ def mark(store_dir: Path, marker: str) -> None:
 
 
 def claim(store_dir: Path, marker: str) -> bool:
-    """Remove `marker`, and say whether this call is the one that did."""
+    """Take `marker`, and say whether this call is the one that did.
+
+    Renamed to a name of this caller's own before it is removed, since a rename of one name
+    succeeds for one caller only, where two callers once both won a racing `unlink` on macOS. The
+    taken name begins with the separator, so the gate's `"$session"*` never matches one a killed
+    hook left behind, and `sweep` ages it out as an agent's marker.
+    """
+    directory = paths.instruction_pending_dir(store_dir)
+    taken = directory / _SEPARATOR.join(
+        ("", "claimed", str(os.getpid()), str(threading.get_ident()), marker)
+    )
     try:
-        (paths.instruction_pending_dir(store_dir) / marker).unlink()
+        (directory / marker).rename(taken)
     except OSError:
         return False
+    with contextlib.suppress(OSError):
+        taken.unlink()
     return True
 
 

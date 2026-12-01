@@ -402,7 +402,8 @@ instruction being an ordinary subagent's prompt, a message delivered to a teamma
   only where a marker of this session's is pending (`install/entries.py::instruction_gate_command`), since
   a hook on every tool call would otherwise multiply the hooks' cost. A tmux teammate's hooks carry its own
   session id, so its marker opens its own gate alone.
-- **Claiming is unlinking**, so a parallel tool batch, each call its own hook process, pushes once.
+- **Claiming is a rename to the claimer's own name**, so a parallel tool batch, each call its own hook
+  process, pushes once; the taken name begins with `.`, which the gate's glob never matches.
 - **The instruction is read backward from the end of the transcript the payload names** — beside the
   session's for an agent with an `agent_id`, the session's own otherwise, served only where its first
   instruction is a message, which is a tmux teammate's and never the lead's (`hook/instruction.py`). The

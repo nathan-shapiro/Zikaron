@@ -104,6 +104,32 @@ class TestClaiming:
             thread.join()
         assert sorted(won) == [False] * 7 + [True]
 
+    def test_a_claim_leaves_no_file_behind(self, store: Path) -> None:
+        markers.mark(store, SESSION)
+        assert markers.claim(store, SESSION) is True
+        assert list(paths.instruction_pending_dir(store).iterdir()) == []
+
+    def test_a_name_left_mid_claim_opens_no_gate_and_ages_out(
+        self, store: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A hook killed between its rename and its unlink leaves the taken name: the gate's
+        `"$session"*` glob does not match it, and `sweep` removes it at an agent marker's age."""
+        markers.mark(store, SESSION)
+        directory = paths.instruction_pending_dir(store)
+
+        def _killed_first(*_args: object, **_keywords: object) -> None:
+            return None
+
+        monkeypatch.setattr(Path, "unlink", _killed_first)
+        assert markers.claim(store, SESSION) is True
+        monkeypatch.undo()
+        (left,) = directory.iterdir()
+        assert list(directory.glob(f"{SESSION}*")) == []
+        aged = time.time() - markers.PENDING_TTL_SECONDS - 1
+        os.utime(left, (aged, aged))
+        markers.sweep(store, now=time.time())
+        assert list(directory.iterdir()) == []
+
 
 class TestSweeping:
     def test_each_kind_of_marker_ages_out_at_its_own_limit(self, store: Path) -> None:
