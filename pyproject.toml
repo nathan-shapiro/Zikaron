@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==84.0.0"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -16,8 +16,8 @@ description = "Memory and searchable project knowledge for coding agents"
 readme = "README.md"
 # An SPDX expression plus `license-files`, which is the PEP 639 shape. **No
 # `License :: OSI Approved :: MIT License` classifier**, deliberately: setuptools ≥ 77 deprecates
-# the classifier when a licence expression is present, and this project pins `setuptools==84.0.0`,
-# so the pair would warn rather than merely duplicate.
+# the classifier when a licence expression is present, and this project's pinned setuptools is past
+# that, so the pair would warn rather than merely duplicate.
 license = "MIT"
 license-files = ["LICENSE"]
 
@@ -41,12 +41,7 @@ dependencies = [
     # `zikaron-mcp` only. Deliberately not stdlib-only, unlike `zikaron-hook` — see
     # coding-standards.md §6 for the cost-model reasoning (once per agent spawn, not once per
     # message) and architecture.md §Components for the measured import cost.
-    #
-    # Held on the 3.x line rather than tracking latest. 4.x makes an MCP server stateless, which
-    # changes how a client's connection — and therefore the session label this client adopts and
-    # reuses across calls — is carried. That is a transport change worth its own measurement, so
-    # the bump is deliberate rather than absorbed into an ordinary dependency refresh.
-    "fastmcp==4.2.6",
+    "fastmcp==4.2.11",
 ]
 
 # Absent until now, which is why the PyPI page M30 will publish would have rendered blank. The
@@ -90,14 +85,14 @@ zikaron-guard = "zikaron.guard.main:main"
 
 [project.optional-dependencies]
 dev = [
-    "ruff==0.17.3",
-    "mypy==2.3.1",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "pytest-asyncio==1.4.1",
+    "pytest-asyncio==1.5.0",
     # Property-based tests, for the places the design states a property rather than a case:
     # chunking never loses content, and no chunk exceeds the budget it was cut to.
-    "hypothesis==6.168.3",
+    "hypothesis==6.179.0",
     # Tests only, and never imported by shipped code. Two of Claude Code's four installed
     # artefacts are YAML-frontmatter Markdown, and the installer emits that frontmatter by string
     # formatting — so the only way to assert it is *valid* is to parse it with something that did
@@ -105,10 +100,10 @@ dev = [
     # silently stops running when a transitive dependency moves is worse than no test. The failure
     # it guards is specific and easy to reintroduce: a description that grows a `: ` becomes a
     # different YAML document, and the harness would read a mangled agent rather than refuse one.
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.5",
     # `mypy --strict` covers the tests as well as the package (see `check.sh`), so the parser above
     # needs stubs or the gate fails on the import rather than on anything about the code.
-    "types-PyYAML==6.0.12.20261122",
+    "types-PyYAML==6.0.12.20261226",
     # Tests only. `test_distribution.py` builds the sdist and the wheel and asserts that no
     # evidence directory reached either — the one place the publication sweep's conclusions could
     # be quietly undone, since setuptools' defaults are what exclude them and nothing states that.
@@ -120,7 +115,7 @@ dev = [
     # by hand, and red on every matrix venv and in CI.
     # `test_distribution.py` asserts this pin equals `[build-system].requires`, since two statements
     # of one version is how one of them goes stale.
-    "setuptools==84.0.0",
+    "setuptools==84.2.1",
 ]
 
 [tool.setuptools.packages.find]
