@@ -436,6 +436,18 @@ class TestARebuildEndToEnd:
                 assert await _chunk_rows(opened.connection) == before
                 assert await _vector_widths(opened.connection) == {_OTHER_DIM}
 
+    async def test_a_rebuild_keeps_the_corpus_regenerate(self, tmp_path: Path) -> None:
+        """Only `remove` erases a corpus's `regenerate`; a rebuild's drop empties what a build
+        derived and leaves what its creator said."""
+        root = write_tree(tmp_path / "corpus", _LAYOUT)
+        request = add_request(root, git_mode=GitMode.OFF, regenerate="run make docs")
+        async with open_corpus(tmp_path, request) as corpus:
+            await build_index(corpus)
+            await build_index(corpus, encoder=FakeEncoder(model_name="other", dim=_OTHER_DIM))
+            async with open_index(corpus) as opened:
+                assert opened.meta.embed_model == "other"
+                assert opened.meta.regenerate == "run make docs"
+
     async def test_an_ordinary_build_reports_no_rebuild(self, tmp_path: Path) -> None:
         root = write_tree(tmp_path / "corpus", _LAYOUT)
         async with open_corpus(tmp_path, add_request(root, git_mode=GitMode.OFF)) as corpus:

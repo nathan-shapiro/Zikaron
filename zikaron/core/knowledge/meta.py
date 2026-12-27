@@ -48,6 +48,8 @@ RRF_K_KEY: Final = "rrf_k"
 FUSION_DEPTH_KEY: Final = "fusion_depth"
 MAX_FILE_BYTES_KEY: Final = "max_file_bytes"
 
+REGENERATE_KEY: Final = "regenerate"
+
 LAST_SCAN_STARTED_AT_KEY: Final = "last_scan_started_at"
 LAST_WALK_COMPLETED_AT_KEY: Final = "last_walk_completed_at"
 LAST_SCAN_COMPLETED_AT_KEY: Final = "last_scan_completed_at"
@@ -148,6 +150,15 @@ TRANSIENT_KEYS: Final[tuple[str, ...]] = (
     LOCK_STARTED_AT_KEY,
 )
 
+#: The keys a corpus's creator may give at creation and need not: written then or never, never
+#: required on open, and read as stored, with no range check.
+OPTIONAL_DEFINITION_KEYS: Final[tuple[str, ...]] = (REGENERATE_KEY,)
+
+#: The longest `regenerate` a caller may give, in code points, since every build answer for the
+#: corpus repeats it. It bounds the parameter and not the store, so a corpus whose stored text is
+#: longer still opens.
+REGENERATE_MAX_CODE_POINTS: Final = 500
+
 _UUID4_STRING_LENGTH: Final = 36
 _UUID_VERSION_4: Final = 4
 
@@ -178,6 +189,7 @@ class KnowledgeMeta:
     rrf_k: int
     fusion_depth: int
     max_file_bytes: int
+    regenerate: str | None = None
 
     @property
     def stores_links(self) -> bool:
@@ -346,7 +358,8 @@ def parse_and_validate(raw: Mapping[str, str]) -> KnowledgeMeta:
     Args:
         raw: every `meta` row's text value, keyed by `key`. Counters and the transient keys are
             ignored here — they are not identity — and an unknown key a newer writer left behind
-            is tolerated silently, as on the memory side.
+            is tolerated silently, as on the memory side. `regenerate` is taken as stored, and
+            its absence is `None`.
 
     Raises:
         ZikaronError: `BAD_CONFIG` with `source='meta'`, naming the first required key found
@@ -378,15 +391,17 @@ def parse_and_validate(raw: Mapping[str, str]) -> KnowledgeMeta:
         rrf_k=_require_bounded_int(raw, RRF_K_KEY),
         fusion_depth=_require_bounded_int(raw, FUSION_DEPTH_KEY),
         max_file_bytes=_require_bounded_int(raw, MAX_FILE_BYTES_KEY),
+        regenerate=raw.get(REGENERATE_KEY),
     )
 
 
 def defaults_at_creation(identity: KnowledgeMeta) -> Mapping[str, str]:
     """Every `meta` row a fresh knowledge base is created with, as text.
 
-    The thirteen identity and configuration values, then every counter at zero. The four
-    scan-outcome keys and the three lock keys are deliberately **absent**: a knowledge base that
-    has not been scanned has no scan outcome, and writing a placeholder would make
+    The thirteen identity and configuration values, `regenerate` where its creator gave one —
+    never an empty row in its place — then every counter at zero. The four scan-outcome keys and
+    the three lock keys are deliberately **absent**: a knowledge base that has not been scanned
+    has no scan outcome, and writing a placeholder would make
     `last_scan_completed_at`'s absence — which is how *nothing a completed build made is stored* is
     recorded — unrepresentable.
 
@@ -408,5 +423,7 @@ def defaults_at_creation(identity: KnowledgeMeta) -> Mapping[str, str]:
         FUSION_DEPTH_KEY: str(identity.fusion_depth),
         MAX_FILE_BYTES_KEY: str(identity.max_file_bytes),
     }
+    if identity.regenerate is not None:
+        seeded[REGENERATE_KEY] = identity.regenerate
     seeded.update(dict.fromkeys(COUNTER_KEYS, "0"))
     return seeded

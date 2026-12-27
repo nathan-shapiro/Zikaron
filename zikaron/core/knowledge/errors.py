@@ -110,22 +110,25 @@ class InvalidRootError(KnowledgeError):
 
 @dataclass(frozen=True, slots=True)
 class SettingBounds:
-    """One per-corpus setting's declared range, as a refusal reports it."""
+    """One per-corpus setting's declared range, as a refusal reports it.
+
+    `value` is what the caller supplied, or, for a text too long to echo back, its length.
+    """
 
     key: str
-    value: int
+    value: int | str
     expected: str
 
 
 class InvalidSettingError(KnowledgeError):
-    """A per-corpus setting a caller supplied is outside the range configuration declares for it.
+    """A per-corpus setting a caller supplied is outside what `add` accepts for it.
 
-    Deliberately **not** the store's `bad_config`, which is the easy mistake here because the range
-    comes from the configuration schema: that code says a stored or configured value is unusable
-    and sends whoever reads it to a file to fix, where the thing that is actually wrong is the
-    number the caller just typed. The range is the same range either way — read from that schema
-    rather than restated — which is what keeps a corpus created through a tool reproducible by
-    writing a configuration file.
+    Deliberately **not** the store's `bad_config`, which is the easy mistake where the range comes
+    from the configuration schema, as `max_file_bytes`'s does: that code says a stored or configured
+    value is unusable and sends whoever reads it to a file to fix, where the thing that is actually
+    wrong is the value the caller just supplied. Such a range is the same range either way — read
+    from that schema rather than restated — which is what keeps a corpus created through a tool
+    reproducible by writing a configuration file.
     """
 
     wire_name: ClassVar[str] = "bounds"

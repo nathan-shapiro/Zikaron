@@ -49,7 +49,7 @@ SELECT m.uuid, m.gist, m.content
  ORDER BY m.created_at, m.uuid
 """
 
-_DEFAULT_OUT = Path.home() / "zikaron-m34-replay"
+_DEFAULT_OUT = Path.home() / "ZikaronTesting" / "zikaron-m34-replay"
 _DEFAULT_SOURCE = Path.home() / "Trading" / "LeibaTrader"
 
 

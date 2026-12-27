@@ -393,7 +393,10 @@ the number that warns them apart.
 **A change to the installed artefacts is not a trigger, because "shape" has no definition that
 settles a release** (operator, 2026-10-11): whether a changed matcher value, a new hook group or a
 new flag in a hook command counted as one was reopened by every release that touched the installer.
-A release that needs an existing install refreshed says so in its release note.
+A release that needs an existing install refreshed says so in its release note. The one that added
+a corpus's `regenerate` is such a release: the code-knowledge orchestrator that sets it is a file
+the install owns (`code-knowledge.md` §5.4), so its note says, in this order, to upgrade, re-run
+the installer in each project, start a new session, and run `/zikaron-document-code` once.
 
 **`0.3.0` follows `0.1.0` directly, and that is arithmetic rather than a choice.** `0.1.0` shipped
 schema 1 and `0.3.0` ships schema 3; the `MIGRATIONS` steps between them — `to_version=2` at M31 and
@@ -432,20 +435,24 @@ recurs on every idle-out until the one the project is configured for is the one 
 
 **Equality, not a compatibility range**: restarting the service costs a model load, and a range
 would be a rule to maintain and review in every release. **The hook and `zikaron-mcp` do not refuse**:
-they send only what every shipped service understands, and refusing there would take an agent's
-memory away until a service other sessions keep alive idles out. **That is about the service, not
-the store**: an older `zikaron-mcp` still opens the store itself to read its identity, so once a
-release moves the store's version, every session whose `.mcp.json` names an older install is refused
-there with `schema_incompatible` (D37) until that install moves — only the hook, which reads no
-store, keeps working. **The schema range (D37) is a different question**: it governs a binary meeting
-a store of another version, this a command
+they send what every shipped service understands, or what an older one ignores — a service reads its
+parameters by name, so `knowledge_add`'s `regenerate` reaches one that predates it and is dropped —
+and refusing there would take an agent's memory away until a service other sessions keep alive
+idles out. **That is about the service, not the store**: an older `zikaron-mcp` still opens the
+store itself to read its identity, so once a release moves the store's version, every session whose
+`.mcp.json` names an older install is refused there with `schema_incompatible` (D37) until that
+install moves — only the hook, which reads no store, keeps working. **The schema range (D37) is a
+different question**: it governs a binary meeting a store of another version, this a command
 meeting a service of another version. **The limit, stated**: an editable install reports one `.dev`
 version for every commit until the next bump, so the check admits older code at the same number —
 the case `~/Trading/LeibaTrader` is in, running this repository's tree, where whoever changed the
 tree knows to restart it — and two checkouts with no installed distribution both report the same
 stand-in and pass as well. Nothing that ships with the check depends on that, since every service it
 admits already sends what the command reads; but a later change to what a response carries must not
-assume the check protects it.
+assume the check protects it. `regenerate` is the first such change: a service that predates it
+answers `status` without the field, so the CLI prints it only where it is carried, and the
+code-knowledge orchestrator re-adds a corpus only on an explicit `null`, never on the field's
+absence (`code-knowledge.md` §5.2).
 
 **A release is tagged `v<version>`, and `pyproject.toml` is what the version *is*.** The tag is a
 label on a commit and the file is the thing PyPI receives, so they can disagree — tagging `v0.2.0`

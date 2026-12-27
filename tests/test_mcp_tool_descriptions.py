@@ -192,7 +192,7 @@ _QUOTED_DESCRIPTIONS = {
     "zikaron_knowledge_add": "Create a knowledge base over a directory of text files",
     "zikaron_knowledge_remove": "Destroy a knowledge base:",
     "zikaron_knowledge_rename": "Change a knowledge base's name.",
-    "zikaron_knowledge_refresh": "Bring knowledge bases up to date",
+    "zikaron_knowledge_refresh": "Re-index knowledge bases from the files they index",
 }
 
 

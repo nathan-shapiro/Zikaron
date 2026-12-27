@@ -141,12 +141,12 @@ def _reported_name(name: str) -> str:
 
 
 def _as_bounds(error: KnowledgeError, *, supplied: Mapping[str, str]) -> ZikaronError | None:
-    """The refusals that reject a **parameter value** rather than describing a corpus.
+    """The refusals that reject a **parameter value** rather than describing a corpus
+    (`knowledge-index.md` §8.4's `bounds` row).
 
-    A blank name, a root that is absent or is not a directory or is degenerate, and a size cap
-    outside the range configuration declares. All three reuse `bounds`, whose `{field, limit,
-    actual}` payload is exactly what a caller needs in order to call again, and the remedy for all
-    three is a different value for the field named — which is why none earns a code of its own.
+    Each reuses `bounds`, whose `{field, limit, actual}` payload is exactly what a caller needs in
+    order to call again with a different value for the field named — which is why none earns a code
+    of its own.
 
     `supplied` is the names this call was given, under the parameter names the caller used. A
     refused name is matched against it so the payload names the parameter to resend rather than
@@ -425,8 +425,8 @@ async def knowledge_add(
     envelope: ResolvedEnvelope,
     params: dict[str, object],
 ) -> KnowledgeBuildResult:
-    """`knowledge_add(name, path, description, include?, exclude?, git_mode?, max_file_bytes?)
-    -> {knowledge_bases, requested_git_mode, effective_git_mode}`.
+    """`knowledge_add(name, path, description, include?, exclude?, git_mode?, max_file_bytes?,
+    regenerate?) -> {knowledge_bases, requested_git_mode, effective_git_mode}`.
 
     Returns as soon as the corpus exists, with a build already running against it: a fresh corpus
     reports `reindex_required` until that build's completing transaction says otherwise, which is
@@ -440,6 +440,7 @@ async def knowledge_add(
         exclude_globs=_globs(params, "exclude"),
         git_mode=_git_mode(params),
         max_file_bytes=optional_int(params, "max_file_bytes"),
+        regenerate=optional_str(params, "regenerate"),
     )
     with _refusals_as_wire_errors(supplied={"name": request.name}):
         created = await lifecycle.add(ctx.store_directory, db, ctx.config, request)

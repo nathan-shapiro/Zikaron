@@ -50,10 +50,9 @@ PHRASE_SITES: Final = frozenset(
         "design/coding-standards.md",
         ".claude/agents/memory-researcher.md",
         # Added deliberately, and the guard is what forced the decision. The kiro mirror had no
-        # gate rule at all — `CLAUDE.md` calls `.kiro/` the fallback if the migration goes badly,
-        # and the fallback did not know what "done" means. Carrying the rule across made this an
-        # eighth site; the guard reddened rather than letting the set grow unnoticed, which is the
-        # whole of what it is for.
+        # gate rule at all — `CLAUDE.md` calls `.kiro/` the fallback — and the fallback did not know
+        # what "done" means. Carrying the rule across made this an eighth site; the guard reddened
+        # rather than letting the set grow unnoticed, which is the whole of what it is for.
         ".kiro/agents/memory-researcher.json",
     }
 )

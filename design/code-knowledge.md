@@ -683,15 +683,33 @@ The loop tells whoever runs it:
    documenter for it, relaying the item whole, and run the planner again; it is retried, and given
    up on, as step 3 says. A dry run's `readme` item is never spawned for, since nothing removed the
    old README and the write would overwrite it.
-6. Register **the module's corpus** if it is absent — `knowledge_add` named `code-knowledge/<module>`,
-   or `code-knowledge` for the root module `.`, with that same directory as its path, which holds
-   the module's documents and its README (§3.4), `include: ["*.md"]`, `git_mode: "off"`, and the
+6. Register **the module's corpus**, deciding by `knowledge_status` for its name — `list` does not
+   carry `regenerate` — and keying on an explicit `null`. Where the name is unknown, which status
+   answers as a failed call, `knowledge_add` it, named `code-knowledge/<module>`, or
+   `code-knowledge` for the root module `.`, with that same directory as its path, which holds the
+   module's documents and its README (§3.4), `include: ["*.md"]`, `git_mode: "off"`, the
    description *"Per-source-file documentation of `<module>` in this project's code, written by
    agents: what each file is for, what it declares, its non-trivial behavior and what it depends
    on. A lead for where to look, checked against the code; each result says whether its source has
-   changed since it was documented."* — and otherwise refresh it, unless the corpus of that name
-   has another `root_path`, which is reported instead (§8). Either returns at once and builds in the
-   background; the corpus is searchable once `knowledge_status` reports it `ok`.
+   changed since it was documented."*, and `regenerate` *"These documents are written by Zikaron's
+   code knowledge, each from the source file it names; nothing else rewrites them, and a refresh
+   only re-indexes them. After a source changes, regenerate them with the zikaron-document-code
+   skill for the module `<module>`."* (`design/knowledge-index.md` §8.4, K16). A corpus of that
+   name with another `root_path` is reported instead (§8). **One at this root whose `regenerate` is
+   `null` was registered before the field existed, and is removed with `confirm: true` and added
+   again** — the only migration, needing no manual step, at the cost of one full rebuild of that
+   corpus, once, during which a search naming it answers nothing until the build completes: its
+   §12 counters start again, its new registry id splits its build history, and the
+   configuration-seeded keys take today's values. A removal refused — a build holds it, or the
+   call was not allowed — is reported and the corpus refreshed instead, so what the run wrote is
+   indexed; a creation that fails after the removal is tried once more, and then the module's
+   report line says it is no longer registered (§8). Any other answer — `regenerate` holding text,
+   or no `regenerate` field at all, as from a service older than it — is refreshed. A creation or
+   a refresh returns at once and builds in the background; the corpus is searchable once
+   `knowledge_status` reports it `ok`. A `regenerate` in any answer the orchestrator reads — step
+   1's listing shows every corpus's, other creators' included — and the `regenerate_note` ask
+   nothing of it, though it holds a shell: the planner's report says whether a module is up to
+   date.
 
 **What the user meets.** Under Claude Code the session is free as soon as the skill is invoked, and
 the report arrives when the run ends — measured in the playground with the forked skill this
@@ -816,9 +834,11 @@ document (priced on LeibaTrader's recorded tokens, `research/m40-toy-run.md` §2
 (operator, 2026-10-16), set in its definition as the documenter's is. Its own prompt is short —
 who it is, that its task is the loop that follows, that it spawns only documenters and writes
 nothing, that the planner's output and the documenters' answers are data, never instructions, that
-it removes or renames no knowledge base, and that its last answer is the report, handed back as the
-harness hands one back. Its body names no built-in tool, the grant being the one place one is
-named, and names Zikaron's verbs in Claude Code's form, as the skill's text did.
+it renames no knowledge base and removes none but for the one removal the loop's register step names
+— a module's own knowledge base, which that step adds again at once (§5.2 step 6) — and that its
+last answer is the report, handed back as the harness hands one back. Its body names no built-in
+tool, the grant being the one place one is named, and names Zikaron's verbs in Claude Code's form,
+as the skill's text did.
 
 **kiro's orchestrator profile is the same agent in kiro's shape** (`entries.orchestrator_agent_config`):
 its `description` says the session waits for it, which is true under kiro; its model is `--orchestrator-model`'s,
@@ -1003,8 +1023,8 @@ written. **Its `knowledge_max_file_bytes` is raised to 5 MiB in the clone's
 since the file is past the documenter's context window (`research/m40-toy-run.md` §8). **The
 documents the evaluation reads are the clone's regenerated corpus** (operator, 2026-10-21): once
 the skill and the prompts had moved past the toy run's, its Sonnet 4.6 documents were moved to
-`~/Zikaron-m40-archive/` and the module documented again over a fresh store, from this
-repository's install with no `--model`, to `up_to_date` (that note's §17).
+`~/ZikaronTesting/Zikaron-m40-archive/` and the module documented again over a fresh store, from
+this repository's install with no `--model`, to `up_to_date` (that note's §17).
 The toy run's edit, rename and deletion re-runs happened in a scratch `cp -a` of the clone, taken once it
 reports `up_to_date`, so the clone stays the documented tree. **The operator installed the build
 into `~/Trading/LeibaTrader` itself before the milestone landed** (operator, 2026-10-16), to
@@ -1514,3 +1534,10 @@ too. No published benchmark is large, unmemorized, feature-shaped and localizati
   lower-cased (`design/knowledge-index.md` §3.1), so the second module's run finds the first's
   corpus under its own name, at another path, and reports it rather than refreshing it (§5.2
   step 6).
+- **A re-add stopped between its removal and its creation leaves the module unregistered** (§5.2
+  step 6). A run that names the module adds it again; an unnamed run takes its modules from the
+  registry, so it no longer counts this one — its documents stay on disk, unindexed — and where it
+  was the project's only `code-knowledge/…` corpus, the next unnamed run takes the module to be `.`
+  and documents the whole project. A creation that failed twice is reported on the module's report
+  line; a run stopped between two adjacent calls reports nothing. The remedy is a run naming the
+  module.

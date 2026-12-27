@@ -129,6 +129,7 @@ class Details:
     last_scan_started_at: str | None
     last_scan_completed_at: str | None
     lock: LockReport | None
+    regenerate: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,6 +353,7 @@ async def gather(  # noqa: PLR0913 — `build_log` rests on no database, so it a
             last_scan_started_at=raw.get(meta.LAST_SCAN_STARTED_AT_KEY),
             last_scan_completed_at=raw.get(meta.LAST_SCAN_COMPLETED_AT_KEY),
             lock=_lock_report(raw),
+            regenerate=current_meta.regenerate,
         ),
         build_log=build_log,
     )

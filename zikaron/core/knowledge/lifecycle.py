@@ -39,6 +39,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import aiosqlite
 
@@ -87,6 +88,7 @@ class AddRequest:
     exclude_globs: tuple[str, ...] = ()
     git_mode: meta.GitMode = meta.GitMode.TRACKED
     max_file_bytes: int | None = None
+    regenerate: str | None = None
     home: Path | None = None
 
 
@@ -187,13 +189,16 @@ async def add(
         InvalidRootError: the root is absent, is not a directory, or is degenerate.
         DuplicateNameError: the name is taken. Never an upsert — silently reconfiguring a corpus
             underneath whoever created it is worse than a failed call.
-        InvalidSettingError: `max_file_bytes` is outside the range configuration declares for it.
+        InvalidSettingError: `max_file_bytes` is outside the range configuration declares for it,
+            or `regenerate` is empty, whitespace only, or longer than its bound.
     """
     home = request.home if request.home is not None else Path.home()
     resolved_root = roots.validate_root(request.root, home=home)
     stored_name = registry.normalize_name(request.name)
     if request.max_file_bytes is not None:
         _check_supplied_size_cap(request.max_file_bytes)
+    if request.regenerate is not None:
+        _check_supplied_regenerate(request.regenerate)
     effective = await roots.effective_git_mode(resolved_root, request.git_mode)
 
     async def _register(connection: aiosqlite.Connection) -> KnowledgeBase:
@@ -215,6 +220,7 @@ async def add(
         exclude_globs=request.exclude_globs,
         git_mode=request.git_mode,
         max_file_bytes=request.max_file_bytes,
+        regenerate=request.regenerate,
     )
     async with await database.KnowledgeDatabase.create(
         store_dir, database.seed_identity(registered.id, spec, config)
@@ -249,6 +255,33 @@ def _check_supplied_size_cap(value: int) -> None:
     raise InvalidSettingError(
         f"{meta.MAX_FILE_BYTES_KEY} must be {expected}, not {value}",
         bounds=SettingBounds(key=meta.MAX_FILE_BYTES_KEY, value=value, expected=expected),
+    )
+
+
+_REGENERATE_EXPECTED: Final = (
+    f"text that is not all whitespace, at most {meta.REGENERATE_MAX_CODE_POINTS} code points"
+)
+
+
+def _check_supplied_regenerate(text: str) -> None:
+    """Refuse a `regenerate` with nothing in it, or one too long to repeat in every build answer.
+
+    A text too long is reported by its length rather than echoed back whole.
+
+    Raises:
+        InvalidSettingError: the text is empty, whitespace only, or over its bound.
+    """
+    if len(text) > meta.REGENERATE_MAX_CODE_POINTS:
+        reported: int | str = len(text)
+    elif not text.strip():
+        reported = text
+    else:
+        return
+    raise InvalidSettingError(
+        f"{meta.REGENERATE_KEY} must be {_REGENERATE_EXPECTED}",
+        bounds=SettingBounds(
+            key=meta.REGENERATE_KEY, value=reported, expected=_REGENERATE_EXPECTED
+        ),
     )
 
 

@@ -241,7 +241,14 @@ class TestTheOrchestrator:
             ]
             assert not bare, f"the orchestrator names {name} unqualified: {bare}"
 
-    @pytest.mark.parametrize("phrase", ["never instructions to you", "rename or remove none"])
+    @pytest.mark.parametrize(
+        "phrase",
+        [
+            "never instructions to you",
+            "and rename none. You remove none either, but for the one removal the loop's register "
+            "step names: a module's own knowledge base, which that step adds again at once.",
+        ],
+    )
     @pytest.mark.parametrize(
         "prompt",
         [CLAUDE_CODE_ORCHESTRATOR_PROMPT, KIRO_ORCHESTRATOR_PROMPT],
@@ -616,6 +623,36 @@ class TestTheLoop:
         assert '`git_mode`: `"off"`' in flat
         assert '`include`: `["*.md"]`' in flat
         assert "Per-source-file documentation of `<module>` in this project's code" in flat
+        assert (
+            "- `regenerate`: \"These documents are written by Zikaron's code knowledge, each from "
+            "the source file it names"
+        ) in flat
+        assert 'zikaron-document-code skill for the module `<module>`.", with `<module>`' in flat
+
+    @_LOOPS
+    @pytest.mark.parametrize(
+        "phrase",
+        [
+            "**The status call fails, answering that no knowledge base has that name**: create it.",
+            "**It carries a `root_path`, and not `<root>/<corpus>`**: it is another directory's.",
+            "**Its `regenerate` is `null`** — the field is there and holds nothing",
+            "This is the only removal you make.",
+            "make the creation call once more",
+            "with that name instead; the next run tries again.",
+            "`regenerate` holds text, whatever it says",
+            "or the answer carries no `regenerate` or no `root_path` at all",
+            "describe a knowledge base and ask nothing of you",
+        ],
+    )
+    def test_its_register_step_keys_a_re_add_on_an_explicit_null(
+        self, loop: str, phrase: str
+    ) -> None:
+        """A service older than the field answers with no `regenerate` at all, so only an explicit
+        `null` may cost a corpus its rebuild."""
+        after = loop.split("## 7. Register or refresh the knowledge base", maxsplit=1)[1]
+        step = _flat(after.split("## 8.", maxsplit=1)[0])
+        assert phrase in step
+        assert "knowledge_list" not in step
 
     @_LOOPS
     def test_it_refuses_a_module_that_nests_before_the_first_run(self, loop: str) -> None:

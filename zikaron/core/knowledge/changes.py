@@ -14,9 +14,8 @@ Modification times are never consulted, at all: they are unreliable under checko
 and under clock skew, and a change detector that trusts one silently serves stale text.
 
 **Comparison can be bypassed entirely**, for the caller whose reason to reindex is not that the
-files moved — a chunk budget that changed, or content the index was handed through a filter that
-has since changed under it. Every candidate is then changed by decree, and nothing else about the
-scan differs.
+files moved — content the index was handed through a filter that has since changed under it.
+Every candidate is then changed by decree, and nothing else about the scan differs.
 
 **This is synchronous, and deliberately runs as one unit off the event loop.** It reads every
 candidate git could not clear, and a thread hop per file would cost more in scheduling than the
@@ -85,8 +84,8 @@ class Criteria:
     different size cap from the one the walk admitted files under.
 
     `bypass` treats every admitted candidate as changed, asking neither git nor the stored hash.
-    What a caller wants when the thing that moved is not the files: a chunk budget that changed, or
-    a file whose stored text was rewritten by a clean filter the index never saw.
+    What a caller wants when the thing that moved is not the files: a file whose stored text was
+    rewritten by a clean filter the index never saw.
 
     `git_answered` is derived once, here, for the same reason the rest is held together: both
     places that keep a file need it, and two independent derivations of one boolean are how one of

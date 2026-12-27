@@ -56,46 +56,39 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 
 ## Current state — resume here
 
-**M0–M43, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #39 as
-`43d34fc`, and since then two fixes: the planner's allow rule with the escaped document name,
-through PR #41 as `ec8c844`, and the Python 3.15 install (D36's `--python 3.14`), through PR #42
-as `90d12ab`. Each milestone's record is in `FINDINGS-archive.md` — from M40 on, §"M<N> as
-built", and the fixes' in §"The planner's allow rule as built" and §"The Python 3.15 install fix
-as built" — and its brief in `design/build-plan.md`; the Warp evaluation's results are in
-`research/m40-evaluation.md` §4–§6.
+**M0–M44, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #43 as
+`dd28d6f`, and between M43 and M44 three fixes: the planner's allow rule with the escaped
+document name, through PR #41 as `ec8c844`; the Python 3.15 install (D36's `--python 3.14`),
+through PR #42 as `90d12ab`; and an instruction marker claimed by a rename, since two racing
+unlinks once both won on macOS, through PR #46 as `127795b`. Each milestone's record is in
+`FINDINGS-archive.md` — from M40 on, §"M<N> as built", and the first two fixes' in §"The planner's
+allow rule as built" and §"The Python 3.15 install fix as built" — and its brief in
+`design/build-plan.md`; the Warp evaluation's results are in `research/m40-evaluation.md` §4–§6.
 
-**In progress: M44, reads that write nothing and events committed in batches** — under 30–100
-agents on one store a push leased one of 4 pool connections across its embed and wrote its own
-events, so nearly every read was refused and retried and the access log dropped rows. Now
-`memory_search` and `memory_surface` embed before their lease, read in a transaction that writes
-nothing, and hand their rows to one event writer that commits many requests' rows a batch, the
-answer waiting for its batch (`design/build-plan.md` §M44;
-`research/hook-concurrency-2026-11-30.md`).
-**Built in the worktree `~/Zikaron-m44-build`** (branch `m44-event-writer`, its own `.venv`; its
-`experiments/` copies are the current ones), the brief and the build each reviewed to APPROVED
-(`reviews/m44-event-writer-review.md`, `reviews/m44-event-writer-build-review.md`). Decided in the
-build: `DEADLINE_MARGIN_MS` 20 → 300 (operator, 2026-11-30), above every claim-to-`recv` path
-measured (`research/m35-implementation-evidence.md` §"M44"). Measured: at 100 concurrent pushes
-136 a second against the shipped 78, with every row in the store (note §7). Lands through its pull
-request as `0.4.5` (operator, 2026-12-01: released sooner than later). Owed after the merge:
-`.venv/bin/pip install -e . --no-deps` here, so the five projects on this `.venv` report `0.4.5`
-(their installed artifacts are unchanged); once `v0.4.5` is tagged, the next change moves the tree
-to `0.4.6.dev0` and that install is repeated; and on the VM, `experiments/hook_concurrency.py`,
-`hook_concurrency_phases.py`, the note's §6 query, `experiments/m35_commit_path_margin.py` against
-a `VACUUM INTO` copy of that store — the margin was set on a 12-core host, and a VM of another
-character either returns time to every push or shows the margin short — and the size of
-`memory.db-wal` at the busiest, since a WAL restarts only when no reader is inside it.
-
-**Release.** `0.4.4` is released (tag `v0.4.4` on `ec8c844`, 2026-11-29), a patch carrying the
-planner's allow rule; M44's pull request sets `0.4.5`, to be tagged on its merge. A minor bump
-means a `meta.schema_version` bump and nothing else (D36, `design/distribution.md` §3).
+**Release.** `0.4.5` is released (tag `v0.4.5` on `dd28d6f`, 2026-12-01), a patch carrying M44
+and the rename claim; the tree is at `0.4.6.dev0`, and this `.venv` re-installed at it. A minor
+bump means a `meta.schema_version` bump and nothing else (D36, `design/distribution.md` §3).
 
 **Owed, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic through
-`/feedback`.
+`/feedback`; and once M45 lands, re-install each of the five projects of §"Where the stores are",
+start a new session, and run `/zikaron-document-code` once — `~/Memory`'s timing yours — since
+the new orchestrator reaches a project only through its installer.
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
-2026-10-13), and chosen from §"Owed work". **Next: the next milestone, chosen from there with the
-operator.**
+2026-10-13), and chosen from §"Owed work". **In progress: M45, a refresh taken for regeneration**
+(`design/build-plan.md` §M45, brainstormed and its decisions taken 2026-12-27): a corpus's creator
+gives `regenerate` at `add`, an optional `meta` key, so no schema version moves and the tree stays
+`0.4.6.dev0`; status shows it, every refresh repeats it and hashes nothing, and the
+code-knowledge orchestrator re-adds once a corpus of its own that lacks it. **Built and reviewed
+to APPROVED, every nit addressed**, in the worktree `~/ZikaronTesting/Zikaron-m45-regenerate`
+(branch `m45-regenerate`, its own `.venv`; the brief's review `reviews/m45-regenerate-brief-review.md`,
+the build's in the worktree's `reviews/`), with the live run in `research/m45-live-run.md`; one
+observation done-when 2.2 asked for was not made, and the brief now says why. **Sent as a pull
+request** (operator, 2026-12-27), branch `m45-regenerate`; this file, edited here, was copied into
+the worktree for it. Its description carries the release note
+§M45 asks for — upgrade, re-run the installer, new session, `/zikaron-document-code` once — since
+the migration happens nowhere unless that note is read. After it lands, the machine where the
+mistake was seen runs `experiments/m45_refresh_callers.py` to see whether it recurs.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and
@@ -115,8 +108,8 @@ re-derives it here).
   `tests/test_hook_write_policy.py` holds every shipped policy to, so a sentence added to the
   shared paragraphs must be paid for.
 - **The knowledge status tool's description is at 1,896 of the 1,900 characters**
-  `tests/test_mcp_tool_descriptions.py` allows, and the search tool's at 1,880, so a sentence
-  added to either must be paid for.
+  `tests/test_mcp_tool_descriptions.py` allows, the add tool's at 1,884 and the search tool's at
+  1,880, so a sentence added to any of them must be paid for.
 - **`sun_path` is tighter on macOS**; `design/architecture.md` §Paths holds every figure. A long
   `TMPDIR` reproduces macOS's path geometry on Linux:
   `d=/tmp/mac/$(printf 'x%.0s' {1..39}); mkdir -p "$d" && TMPDIR="$d" .venv/bin/pytest`.
@@ -143,10 +136,13 @@ re-derives it here).
 `~/Dividends`, `~/Memory`, `~/PythonPlayground` and `~/api-platform-interview` run this
 repository's `.venv`**, an editable install, deliberately (operator, 2026-09-30): an uncommitted
 edit here is live there at their next service or MCP start; all five were re-installed from it on
-2026-11-29, for `0.4.4`. The evaluation copies under `~/Zikaron-m40/` and `~/Zikaron-m42/` and the
-`~/ZikaronTesting/` scratch projects are installs too, left as their runs recorded them. **So code
-is changed in a git worktree with a `.venv` of its own, never in this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
-working and it will be distractive if zikaron breaks"*); prose may be edited here. Ask a venv
+2026-11-29, for `0.4.4`. **So code is changed in a git worktree with a `.venv` of its own, never
+in this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
+working and it will be distractive if zikaron breaks"*); prose may be edited here. The
+`~/ZikaronTesting/` scratch projects and evaluation copies are installs too, left as their runs
+recorded them; the copies `Zikaron-m40`, `Zikaron-m40-archive` and `Zikaron-m42` and the worktree
+`Zikaron-m44` were moved there from `~` on 2026-12-01, so a `~/Zikaron-m4*` path in `research/`
+or `reviews/` now means `~/ZikaronTesting/Zikaron-m4*`. Ask a venv
 which code it runs from outside any checkout, or with `-P`: run inside one, `python -c` imports
 that checkout's `zikaron` from the current directory instead. LeibaTrader is the primary real-work
 store and documents its code with code knowledge; its memory
@@ -165,6 +161,34 @@ Nothing here is scoped; each entry says what it is, the fix proposed and what to
 An owed item goes here the moment it is identified. The detail behind each is in
 `FINDINGS-archive.md` §"FINDINGS as it stood before the 2026-10-22 trim" and the notes named.
 
+- **A module named by its knowledge base** (`research/m45-live-run.md`, step 5): asked to bring
+  `code-knowledge/mod` up to date, a session passed that name to `/zikaron-document-code`, whose
+  argument is the module's directory, and the planner refused it before a retry with `mod`.
+  Proposed: the orchestrator's step 1 takes an argument that is a registered `code-knowledge/…`
+  name as that corpus's module, which its `root_path` already gives.
+- **Pushes that cannot be used** (`research/memory-project-usage-audit-2026-12-27.md` §1, §5;
+  `~/Memory`, 2026-11-02 to 2026-12-27). 1,005 of 3,133 main-session pushes (32%) fired on a
+  prompt the harness wrote — `<task-notification>`, `<teammate-message>` — and were fetched 0.6–1.6%
+  of the time against 3.4% on a human prompt. Proposed: the prompt path recognizes those envelopes
+  as data in `zikaron/harness/` and does not push, a trigger filter and not the refused relevance
+  floor. And 533 instruction pushes went to py-runner and memory-assistant, whose definitions grant
+  no Zikaron tool; proposed, extending D12's exclusion as M43 reads it: no instruction push to an
+  agent whose definition grants none. Measure first, for the second: whether a gist alone ever
+  shaped such an agent's work, since "no fetch followed" is true of it by construction.
+- **The code-knowledge reminder is passed over** (same note §3): 1.8% of 1,713 lines were followed
+  by a knowledge search within five tool calls, two-thirds of them to reviewers. Low priority, since
+  nothing shows the miss costs anything; if taken up, stop reminding an agent after two lines with
+  no search between them.
+- **`~/Memory`'s writes, the operator's to decide** (same note §2): `dedup_threshold` 0.85 there,
+  since offers below it are acted on 8% of the time (the default waits on LeibaTrader's same
+  table); and where its review-calibration records live — 36% of writes and half of what its
+  reviewers fetch — proposed: `reviews/` as a hand-written corpus its reviewers search (Q7, Q19).
+- **M44 on the VM**: `experiments/hook_concurrency.py`, `hook_concurrency_phases.py`,
+  `research/hook-concurrency-2026-11-30.md` §6's query, and `experiments/m35_commit_path_margin.py`
+  against a `VACUUM INTO` copy of that store, with `memory.db-wal`'s size at the busiest, since a
+  WAL restarts only when no reader is inside it. `DEADLINE_MARGIN_MS` = 300 was set on a 12-core
+  host: if the VM's slowest claim-to-`recv` path is well under it, lower it and return the time to
+  every push; if over, raise it to that path's measured maximum.
 - **18 `ResourceWarning`s on 3.13 and 3.14**, an unclosed `sqlite3` connection collected during
   `tests/test_error_codes.py`, so attributed to `tests/design_tables.py:349`, which opens none; on
   `main` too (`check-matrix.3.14.log`, 2026-11-29). The test alone does not reproduce it, so the
@@ -187,7 +211,8 @@ An owed item goes here the moment it is identified. The detail behind each is in
   documents. The treatment's prompt with no documents, about $65–90, to separate the prompt's
   checking paragraph from the documents as the cause of the extra cost
   (`research/m40-evaluation.md` §6). It needs `prepare` again, since the rebase replaced the
-  commit `state.json` records. The earlier documents and slice are in `~/Zikaron-m40-archive/`.
+  commit `state.json` records. The earlier documents and slice are in
+  `~/ZikaronTesting/Zikaron-m40-archive/`.
 - **The closed-issue stage of the evaluation** — a milestone of its own: closed issues at the
   commits their fixes merged onto, the documents rebuilt there by the planner.
 - **A dependency that moves while its users' bytes do not** leaves `Depends on:` naming a gone
@@ -232,7 +257,7 @@ An owed item goes here the moment it is identified. The detail behind each is in
   editing. **Waits on reader traffic**: readers searched code knowledge 27 times in all the
   transcripts, in five sessions, 4 followed by a read of the top source
   (`research/transcript-measurements-2026-10-30.md` §2). Proposed: measure it first in the
-  transcripts M42's live runs left under `~/Zikaron-m42/` — both arms of the paged check read the
+  transcripts M42's live runs left under `~/ZikaronTesting/Zikaron-m42/` — both arms of the paged check read the
   documents — and in the closed-issue stage's when it runs.
 - **Cheap and never run**: trademark clearance on `Zikaron`.
 - **Refused, so not re-proposed**: a relevance floor on push, and degrading the re-shown gist

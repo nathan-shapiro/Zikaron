@@ -1923,7 +1923,7 @@ def score(layout: Layout) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--base", type=Path, default=Path.home() / "Zikaron-m40")
+    parser.add_argument("--base", type=Path, default=Path.home() / "ZikaronTesting" / "Zikaron-m40")
     commands = parser.add_subparsers(dest="command", required=True)
     preparing = commands.add_parser("prepare")
     preparing.add_argument("--seed", type=int, required=True)

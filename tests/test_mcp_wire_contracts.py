@@ -131,6 +131,7 @@ class _ToolCase(NamedTuple):
                 "exclude": ["draft/*"],
                 "git_mode": "all",
                 "max_file_bytes": 4096,
+                "regenerate": "run make docs",
             },
             "knowledge_add",
             {
@@ -141,6 +142,7 @@ class _ToolCase(NamedTuple):
                 "exclude": ["draft/*"],
                 "git_mode": "all",
                 "max_file_bytes": 4096,
+                "regenerate": "run make docs",
             },
         ),
         _ToolCase(
@@ -155,6 +157,7 @@ class _ToolCase(NamedTuple):
                 "exclude": None,
                 "git_mode": "tracked",
                 "max_file_bytes": None,
+                "regenerate": None,
             },
         ),
         _ToolCase(
