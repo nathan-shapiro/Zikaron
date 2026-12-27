@@ -21,9 +21,9 @@ from pathlib import Path
 
 from zikaron.knowledge.client import connected
 
-BASE = Path.home() / "Zikaron-m40"
+BASE = Path.home() / "ZikaronTesting" / "Zikaron-m40"
 CLONE = BASE / "warp"
-RUNS = {"slice": Path.home() / "Zikaron-m40-archive" / "eval-06deae8" / "runs", "repeats": BASE / "eval" / "runs"}
+RUNS = {"slice": BASE.parent / "Zikaron-m40-archive" / "eval-06deae8" / "runs", "repeats": BASE / "eval" / "runs"}
 ISSUES = Path(__file__).resolve().parent / "m40_eval_issues.json"
 CORPORA = {"sonnet46": "replay-sonnet46-terminal", "regenerated": "code-knowledge/app/src/terminal"}
 

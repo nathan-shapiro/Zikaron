@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import m40_eval  # noqa: E402
 
-BASE = Path.home() / "Zikaron-m40"
+BASE = Path.home() / "ZikaronTesting" / "Zikaron-m40"
 GRADE = {"correct": 2, "partly": 1, "wrong": 0}
 SEARCH = "mcp__zikaron__zikaron_knowledge_search"
 TIERS = (("trivial", 1.0), ("medium", 8.0), ("hard", math.inf))

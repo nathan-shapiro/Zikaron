@@ -8,15 +8,16 @@ It ran against M42 as built at `f9750c6`, whose search took an `offset`; that pa
 on what this script measured, so `select` and the variants need that build checked out to run.
 
 For `research/paged-search-replay.md` §"Page 2" (operator, 2026-10-31). `select` gathers every
-knowledge search the evaluation's readers made — stage 1's runs under `~/Zikaron-m40`, and the
-probes and the paging check under `~/Zikaron-m42` — replays each through `groups.search_all`
-against the paged treatment copy's store at `offset` 0 and at `offset` = its own limit, and keeps a
-query when its page 2 holds a source file the run's issue was fixed in and its page 1 does not.
+knowledge search the evaluation's readers made — stage 1's runs under
+`~/ZikaronTesting/Zikaron-m40`, and the probes and the paging check under
+`~/ZikaronTesting/Zikaron-m42` — replays each through `groups.search_all` against the paged
+treatment copy's store at `offset` 0 and at `offset` = its own limit, and keeps a query when its
+page 2 holds a source file the run's issue was fixed in and its page 1 does not.
 `run` gives the reader each kept query as a task — explain it from the knowledge base, verified
 against the source — then asks, in the same session, a neutral question about wanting more
 results, then names what page 2 held and asks what wording would have made it page.
 
-Everything it writes goes under `~/Zikaron-m42/page2/`, outside this repository.
+Everything it writes goes under `~/ZikaronTesting/Zikaron-m42/page2/`, outside this repository.
 """
 
 import argparse
@@ -36,12 +37,12 @@ from zikaron.core.indexing.encoder import FastEmbedEncoder
 from zikaron.core.knowledge import groups
 from zikaron.core.store.store import Store
 
-BASE = Path.home() / "Zikaron-m42"
+BASE = Path.home() / "ZikaronTesting" / "Zikaron-m42"
 OUT = BASE / "page2"
 LAYOUT = m40_eval.Layout(BASE)
 COPY_LETTER = "b"
 SOURCES = (
-    Path.home() / "Zikaron-m40" / "eval" / "runs",
+    BASE.parent / "Zikaron-m40" / "eval" / "runs",
     BASE / "eval-probe1-no-hint" / "runs",
     BASE / "eval-probe23-hint" / "runs",
     BASE / "eval" / "runs",

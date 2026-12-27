@@ -120,6 +120,12 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         help="this corpus's own size cap (default: from configuration). Over-cap files are "
         "skipped and counted, never truncated.",
     )
+    adding.add_argument(
+        "--regenerate",
+        default=None,
+        help="how this corpus's documents are regenerated when their sources change. Status "
+        "shows it and every refresh repeats it; a refresh itself never regenerates anything.",
+    )
 
     removing = verbs.add_parser("remove", help="destroy a knowledge base and its database")
     removing.add_argument("name")
@@ -147,8 +153,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         "--full",
         action="store_true",
         help="reindex every file rather than only what changed. For when the thing that moved is "
-        "not the files: a changed chunk budget, or content the index was handed through a filter "
-        "that has changed since.",
+        "not the files: content the index was handed through a filter that has changed since.",
     )
     refreshing.add_argument(
         "--wait",
@@ -260,6 +265,7 @@ async def _add(args: argparse.Namespace, client: KnowledgeClient) -> int:
             "exclude": list(args.exclude),
             "git_mode": args.git_mode,
             "max_file_bytes": args.max_file_bytes,
+            "regenerate": args.regenerate,
         },
     )
     (entry,) = _entries(payload)
@@ -279,6 +285,7 @@ async def _add(args: argparse.Namespace, client: KnowledgeClient) -> int:
             f"work tree, so this corpus is built as {effective!r}."
         )
     started = _report_build(entry, prog=args.invocation)
+    _report_regenerate_note(payload)
     if started:
         _explain_detachment()
     return 0
@@ -315,6 +322,7 @@ async def _refresh(args: argparse.Namespace, client: KnowledgeClient) -> int:
     plan = _Waits()
     for entry in entries:
         plan.add(entry, args)
+    _report_regenerate_note(payload)
     if not args.wait:
         if plan.started:
             _explain_detachment()
@@ -589,6 +597,21 @@ def _report_build(
     corpus already being built has one running and none started here; `_refresh` reads the outcome
     itself to decide what a wait should cover.
     """
+    started = _report_outcome(entry, prog=prog, waiting=waiting, full=full)
+    regenerate = entry.get("regenerate")
+    if isinstance(regenerate, str):
+        print(f"regenerate {regenerate}")
+    return started
+
+
+def _report_regenerate_note(payload: Mapping[str, object]) -> None:
+    """The service's one sentence on what a refresh does not do, printed where an answer has it."""
+    note = payload.get("regenerate_note")
+    if isinstance(note, str):
+        print(f"\n{note}")
+
+
+def _report_outcome(entry: Mapping[str, object], *, prog: str, waiting: bool, full: bool) -> bool:
     name = str(entry.get("name"))
     outcome = str(entry.get("outcome"))
     if outcome == "started":
@@ -727,6 +750,8 @@ def _print_details(entry: Mapping[str, object]) -> None:
     print(f"  exclude   {_joined(entry.get('exclude'))}")
     print(f"  chunks    {entry.get('chunks')}  bytes {entry.get('bytes_indexed')}")
     print(f"  max-file  {entry.get('max_file_bytes')} bytes")
+    if "regenerate" in entry:
+        print(f"  regenerate {_text(entry.get('regenerate'))}")
     print(f"  seen      {entry.get('files_seen')}  skipped {entry.get('files_skipped')}")
     print(f"  skipped   {_by_reason(entry.get('skipped'))}")
     print(

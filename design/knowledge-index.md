@@ -157,9 +157,10 @@ creating it.
 
 **Authority is split deliberately.** The registry owns `name` and `description` — the two fields a
 caller needs in order to *choose* a corpus without opening it (§1.2, §8.3). Each KB's own `meta` owns
-everything else: root path, filters, encoder identity, tuning keys, lock, counters. The KB database also
-keeps a **non-authoritative copy of its name** as a recovery breadcrumb, so an orphaned file is
-identifiable by a human; the registry wins on any disagreement.
+everything else: root path, filters, encoder identity, tuning keys, its creator's `regenerate` where
+one was given, lock, counters. The KB database also keeps a **non-authoritative copy of its name**
+as a recovery breadcrumb, so an orphaned file is identifiable by a human; the registry wins on any
+disagreement.
 
 What the registry buys:
 - **Free-form names** (§3.1), which no amount of validation on a filename-derived scheme can deliver.
@@ -310,6 +311,7 @@ exactly; a section that writes or reports a key absent here is a defect in one o
 | skip reasons | `skipped_binary`, `skipped_denied_extension`, `skipped_over_size_cap`, `skipped_excluded_by_glob`, `skipped_gitignored`, `skipped_decode_error`, `skipped_symlink`, `skipped_unreadable`, `pruned_directories` (§8.5) |
 | indexer lock | `lock_pid`, `lock_host`, `lock_started_at` (§6.2) |
 | counters | `searches`, `searches_empty`, `results_returned`, `results_stale`, `results_linked`, `results_source_changed`, `results_source_missing`, `results_source_unverifiable` (§12) |
+| optional definition | `regenerate` (§8.4) |
 
 **Which of those exist at creation is itself part of the contract**, and the split follows the memory
 store's: the identity/config keys and every counter — scan progress, skip reasons, and §12's — are
@@ -323,6 +325,12 @@ is precisely what §8.4's second `reindex_required` cause reads. **That one key 
 again**: the drop a rebuild begins with clears it in the same transaction that empties the tables it
 vouched for (§8.4), so its absence reads as *no completed build's corpus is stored* rather than as
 *no build has ever run* — the two being the same statement about what is there.
+**The optional-definition key is written at creation or never**: it is there when the corpus's
+creator gave one to `add`, never as an empty value in its place, it is never required on open, and
+it is read as stored, with no range check — its bound is the parameter's (§8.4), and a corpus
+written under another bound must still open. So a corpus created before the key existed opens as
+before and reads as having none, and a build older than the key opens a corpus that has one and
+ignores it, as it ignores any key it does not know. No `schema_version` moved for it.
 
 **Two of the memory store's three pragmas, not three.** WAL means here what it does there, and §3.1a
 requires it. `busy_timeout` is what makes a reader wait out the indexer rather than fail, and it stays
@@ -1983,6 +1991,7 @@ async def zikaron_knowledge_add(
     include: list[str] | None = None, exclude: list[str] | None = None,
     git_mode: str = "tracked",            # tracked | all | off
     max_file_bytes: int | None = None,    # None = seed from config (§10)
+    regenerate: str | None = None,        # None = the corpus says nothing about it
 ) -> object
 
 async def zikaron_knowledge_remove(name: str, confirm: bool) -> object
@@ -2017,8 +2026,11 @@ and a service restarted in the second before its child takes the lock, whose fre
 that child. **One log can outlive its corpus, and that is accepted**: a `remove` landing after an `add`
 created the corpus or a `refresh` observed it, and before either spawned, leaves that spawn to create a
 log no registry row names, holding the child's one-line refusal, which nothing reports or sweeps
-(§11). **Neither verb's result names a command to run**: one printed beside a build the service has
-already started invites a second build of the same corpus, the case invariant 19 exists for.
+(§11). **Neither verb's result names a command of the service's own to run**: one printed beside a
+build the service has already started invites a second build of the same corpus, the case invariant
+19 exists for. A corpus's `regenerate`, which both repeat, is its creator's quoted text and may name
+one; the build that follows a regeneration is the one wanted, and invariant 19 still covers a call
+that arrives while the first build loads.
 **The spawning `op_id` travels in the environment rather than the argv.** A build records
 `knowledge_build.spawned_by_op_id` (`schema.md`), and an attribution token is not an input that changes
 what a build does, so the command line is the wrong place for it. A person running the indexer by hand
@@ -2030,6 +2042,22 @@ the KB's name and a note that indexing has started — never blocking on a walk 
 `description` is required rather than optional: it is what lets a later agent triage the corpus without
 searching it (§1.2), and a KB named `docs` with no description is close to useless to a caller that did
 not create it.
+
+**`regenerate` is optional, and it is the creator's word on how the corpus's documents are
+regenerated when what they describe changes** — a command, a skill, or whom to ask (K16). The index
+cannot tell who wrote a corpus, since it indexes files and does not know whose they are, but whoever
+adds one can; and a refresh, which only re-reads files as they are, is the call a caller makes
+believing it regenerates them. So the creator says it once, at `add`, and the index repeats it where
+that mistake is made: `status` reports it, and every `add` and `refresh` entry for the corpus
+carries it, with `regenerate_note` once beside them (below; `status`'s field is §8.5's). Nothing is
+hashed or inferred to decide when — what the answer says is true whether or not any source has
+moved. It is text a corpus's creator supplied, stored verbatim in the corpus's own `meta` (§3.2),
+repeated under the attribution the note gives it, never run by Zikaron, readable by anyone who can
+call `status`, and erased only by `remove`: no place for a credential, any more than a corpus root
+is. It is fixed at `add`, as `description` is, so changing it is `remove` and `add`. When given it
+must be a string of at most 500 code points that is not all whitespace, since every build answer
+for the corpus repeats it, `refresh(None)`'s included (`schema.md` §Bounds); an explicit `null` is
+not given.
 
 **A successful `add` therefore returns `state: reindex_required`, and that is the truth rather than a
 wart.** Its database exists and its `meta` is sound, but no scan has completed, which is the second
@@ -2091,9 +2119,10 @@ running and does **not** check the lock.
 of the word to confuse it with.
 
 **Every per-KB setting `add` accepts is persisted to `meta` at creation**, including `max_file_bytes`,
-following §10's seed-from-config pattern. A setting accepted but not persisted would be silently undone
-by the next `refresh`, which would re-walk under the global default and change the corpus the caller
-defined — §5.5's stops-qualifying deletion, triggered by this design's own mechanics.
+following §10's seed-from-config pattern, and `regenerate` where one is given (§3.2). A setting
+accepted but not persisted would be silently undone by the next `refresh`, which would re-walk
+under the global default and change the corpus the caller defined — §5.5's stops-qualifying
+deletion, triggered by this design's own mechanics.
 
 `remove`, after `confirm=true`, **deletes the registry row and commits, then unlinks** the `.db` and its
 `-wal` and `-shm` siblings (§3.1a). Without `confirm` the call fails and reports what would be
@@ -2368,13 +2397,23 @@ it the same way, as `{knowledge_bases: [...]}` with one entry per corpus the cal
 for `add`, `rename` and a named `refresh`, one per registered corpus for `refresh(None)` — so a
 caller parses one shape rather than four. `add` and `refresh` add `outcome` and
 `last_scan_started_at` — the mark that call's own observation read — to each entry, and an
-`already_indexing` entry carries `lock` as well: the two diagnostic fields §9's `--wait` keys on,
-and nothing else from the diagnostic half; `rename` adds none of them, since it starts no build.
-**The `list` projection rather than `status`'s full shape**,
-for §8.5's own reason: twenty-three diagnostic fields per corpus is the wrong thing to hand a caller that
-did not ask for them, and it is the wrong default hardest on `refresh(None)`, which answers for
-every corpus in the store. `remove` is the exception and carries the diagnostic half, because its
-snapshot is the last one there will ever be.
+`already_indexing` entry carries `lock` as well: the two diagnostic fields §9's `--wait` keys on.
+The one other field from the diagnostic half is `regenerate`, carried by an `add` or `refresh`
+entry only where its corpus holds one, so an answer over corpora that hold none has the shape it
+had before the field existed; and when any entry carries it, the answer carries `regenerate_note`
+once beside `knowledge_bases`, a fixed sentence of the service's:
+
+> A refresh re-indexes files as they are on disk and rewrites none of them, so a document whose
+> source has changed is still out of date after it; an entry's `regenerate` is how its creator
+> says such documents are regenerated.
+
+`rename` adds none of these, since it starts no build, and its entry never carries `regenerate`.
+**The `list` projection rather than `status`'s full shape**, for §8.5's own reason: twenty-four
+diagnostic fields per corpus is the wrong thing to hand a caller that did not ask for them, and it
+is the wrong default hardest on `refresh(None)`, which answers for every corpus in the store.
+`regenerate` is the exception because a refresh is where a caller mistakes re-indexing for
+regenerating (K16). `remove` is the other exception and carries the diagnostic half, `regenerate`
+included, because its snapshot is the last one there will ever be.
 `remove` returns a final snapshot of what was destroyed plus `removed: true`, since its
 KB no longer exists to be polled, and **`files_unlinked`** — the paths that were actually on disk
 rather than the four that were attempted: the build log, if a build was ever spawned, then the
@@ -2402,7 +2441,7 @@ sees:
 | the name is already taken (`add`, `rename`) | `knowledge_base_exists` | `{name}` |
 | a build that cannot be shown to be dead holds the lock, or one this service spawned has not yet taken it (`remove`) | `knowledge_base_busy` | `{name, holder}` |
 | `remove` without `confirm` | `knowledge_confirm_required` | `{name, state, files_indexed, chunks}` — what would be destroyed. **`chunks` is `null` where the corpus cannot be read**, never `0` — see below |
-| a blank name; a `path` that is absent, is not a directory, or is degenerate (§8.6); a `max_file_bytes` outside the range §10 declares | `bounds` | `{field, limit, actual}` |
+| a blank name; a `path` that is absent, is not a directory, or is degenerate (§8.6); a `max_file_bytes` outside the range §10 declares; a `regenerate` that is empty, whitespace only or over 500 code points | `bounds` | `{field, limit, actual}` — for `regenerate`, `actual` is the text when it is empty or whitespace and its length in code points when it is too long, never the long text echoed back |
 
 **The last row reuses `bounds` rather than minting codes of its own**, and the rule it follows is
 `architecture.md`'s: `bounds` is the rejection of a *parameter value*, decided before any store state
@@ -2413,9 +2452,9 @@ holds. So is an out-of-range size cap, and that one needs saying because its ran
 configured value is unusable and sends whoever reads it to a file to fix, where what is wrong is the
 number the caller just supplied. The range is the same range either way — read from that schema
 rather than restated — which is what keeps a corpus created through a tool reproducible by writing a
-configuration file. Giving each of the three its own code would add values no caller could act on
-differently, since the remedy for all of them is to call again with a different value for the field
-`data` names.
+configuration file. So, last, is a `regenerate` with nothing in it or too long to repeat. Giving
+each of the four its own code would add values no caller could act on differently, since the remedy
+for all of them is to call again with a different value for the field `data` names.
 
 **`refresh`'s per-corpus outcomes are deliberately not in that table.** They are not refusals of the
 call; they are what the call has to say about each corpus, and the section above is what defines
@@ -2454,22 +2493,16 @@ tells an agent there is nothing to lose exactly when nobody can say.
 > (every file the filters admit) or `off`; outside a git work tree it degrades to `off`, and
 > the result says so. `max_file_bytes` caps one file's size, default 1 MiB from project
 > configuration; a file over it is skipped and counted under `over_size_cap` in
-> `zikaron_knowledge_status`, never truncated.
+> `zikaron_knowledge_status`, never truncated. `regenerate` says how a generated corpus's
+> files are regenerated when their sources change; status and every refresh repeat it.
 >
 > Returns as soon as the corpus exists, without waiting for the build — minutes over a whole
 > tree. `state` is `reindex_required` until the first build completes: nothing is stored yet.
-> Poll `zikaron_knowledge_status`, or simply search, since a corpus mid-build answers with
-> whatever has committed.
+> Poll `zikaron_knowledge_status`.
 >
 > A name already taken is an error, never a reconfiguration. Nothing edits a corpus's root or
 > filters in place: `zikaron_knowledge_remove` it and add it again; `zikaron_knowledge_rename`
 > changes only the name.
-
-*`max_file_bytes` was the one parameter of seven this description never mentioned, so a model was
-shown `max_file_bytes: int | None = None` with no unit, no default and no range — the only one of
-the seven it had no way to fill in sensibly. The `noqa` above the signature defends keeping all
-seven visible **because** "a tool's parameters *are* its schema… what a model is shown and what it
-fills in", which was false for exactly one of them.*
 
 `zikaron_knowledge_remove`:
 
@@ -2496,7 +2529,7 @@ fills in", which was false for exactly one of them.*
 >
 > Use it when a corpus's name has stopped describing what it holds — the name and the description
 > are what a later caller picks a corpus by, so a misleading one costs a search. What it cannot
-> change is the corpus's description, its root, its filters or its `git_mode`;
+> change is the corpus's description, its root, its filters, its `git_mode` or its `regenerate`;
 > the description is fixed at `zikaron_knowledge_add` and the rest live in the
 > index itself, and changing them means `zikaron_knowledge_remove` plus `zikaron_knowledge_add`.
 >
@@ -2505,9 +2538,15 @@ fills in", which was false for exactly one of them.*
 
 `zikaron_knowledge_refresh`:
 
-> Bring knowledge bases up to date with the files they index, and start one building if it never
-> was. Omit `name` to reach every corpus. Use it after writing or changing documents you then expect
-> to search, and when a search returned `stale: true` on a result whose current text you need.
+> Re-index knowledge bases from the files they index, as those files are now, and start one
+> building if it never was. Omit `name` to reach every corpus. Use it after the files of a corpus
+> were written or changed and you expect to search the new text, and when a search returned
+> `stale: true` on a result whose current text you need.
+>
+> It writes no document. A document that describes another file — a result carrying `source` — is
+> brought up to date with that file by whatever wrote it, never by this call: one whose
+> `source.state` is `changed` stays `changed` after a refresh. Where a corpus's creator said how,
+> its entry in the answer carries `regenerate`.
 >
 > Returns immediately — a build runs detached and takes minutes over a large tree — with one
 > `outcome` per corpus: `started` (a build is now running), `already_indexing` (one already was —
@@ -2518,10 +2557,9 @@ fills in", which was false for exactly one of them.*
 > index cannot be opened at all, which a refresh does not fix and a human should look at).
 >
 > `full: true` reindexes every admitted file rather than only what changed. It is the expensive one,
-> and it is for when what moved is not the files: a changed chunking budget, or content that was
-> indexed through a filter that has since changed. Until each file is reached its results report
-> `stale: true`, which in this one case means *no evidence of currency* rather than evidence of
-> change.
+> and it is for when what moved is not the files: content that was indexed through a filter that
+> has since changed. Until each file is reached its results report `stale: true`, which in this one
+> case means *no evidence of currency* rather than evidence of change.
 >
 > Search stays available throughout, answering from what has committed, with `state: "indexing"` on
 > that corpus's group.
@@ -2596,16 +2634,16 @@ scan had left, reported forever and never moving again, beside a `state` saying 
 thing.
 
 **What `list` omits** is the diagnostic half of `status`: `root_path`, the `include`/`exclude`/
-`git_mode` echo, `git_mode_effective`, `chunks`, `bytes_indexed`, `max_file_bytes`, `files_seen`,
-`files_skipped`, `files_linked`, the §12 counters, the `skipped` breakdown, `last_scan_started_at`,
-`last_scan_completed_at`, and `lock` — and `build_log`, which stands outside that half (below). Those
-answer *why is this corpus the way it is*, which is a different question from *which corpus should I
-search*.
+`git_mode` echo, `git_mode_effective`, `chunks`, `bytes_indexed`, `max_file_bytes`, `regenerate`,
+`files_seen`, `files_skipped`, `files_linked`, the §12 counters, the `skipped` breakdown,
+`last_scan_started_at`, `last_scan_completed_at`, and `lock` — and `build_log`, which stands outside
+that half (below). Those answer *why is this corpus the way it is*, or, for `regenerate`, *what to do
+about it*, which are different questions from *which corpus should I search*.
 
 **The split is about response size, not about data access.** Both calls open every knowledge-base
 database — reading a handful of `meta` rows from a small SQLite file is single-digit milliseconds, noise
 against a search that embeds a query at ~5.45 ms. What differs is what the caller pays for in tokens:
-`status` over twenty KBs is nearly thirty fields each, most of them diagnostic. A triage call should
+`status` over twenty KBs is thirty fields each, most of them diagnostic. A triage call should
 not cost that, and a caller who wants the detail asks for it.
 
 **Tool description:**
@@ -2633,10 +2671,11 @@ otherwise tell why a file is missing); **`git_mode_effective`** from `last_scan_
 (§5.2), so a corpus built under a silent degradation says so; the **§12 counters**, each under its
 `meta` key's name; **`files_linked`**, the files whose indexed bytes declare a link (§7.7) — a count
 read from the `files` rows, since counting them by `state` would hash every source, which belongs to
-whoever regenerates the documents rather than to a status call; `max_file_bytes`; **`files_skipped`**, the total
-this breakdown decomposes — which is the sum of the *file* reasons and **not** of every key in it,
-since `pruned_directories` counts directories, so a reader summing the breakdown against the total
-needs to be told which of the two it is; and **`skipped`, broken down
+whoever regenerates the documents rather than to a status call; `max_file_bytes`; **`regenerate`**,
+the creator's text from `meta`, or `null` for a corpus that holds none (§8.4, K16);
+**`files_skipped`**, the total this breakdown decomposes — which is the sum of the *file* reasons
+and **not** of every key in it, since `pruned_directories` counts directories, so a reader summing
+the breakdown against the total needs to be told which of the two it is; and **`skipped`, broken down
 by reason**: `binary`, `denied_extension`, `over_size_cap`, `excluded_by_glob`, `gitignored`,
 `decode_error`, `symlink`, `unreadable`, and `pruned_directories` (a count **of directories**, labelled
 as such, not of files). And **`files_seen`** — the walk phase's progress, ~~reported additionally while
@@ -2879,6 +2918,7 @@ zikaron knowledge list
 zikaron knowledge add    <name> --path <dir> --description <text>
                          [--include GLOB]... [--exclude GLOB]...
                          [--git-mode tracked|all|off] [--max-file-bytes N]
+                         [--regenerate <text>]
 zikaron knowledge remove <name> [--yes]
 zikaron knowledge rename <name> <new-name>
 zikaron knowledge refresh [<name>] [--full] [--wait] [--force-unlock]
@@ -2918,6 +2958,11 @@ lost-reader advice is offered.
 **An empty listing still names the directory it looked in**, and `add` still prints the database
 path it created, because a project that has a store and no corpora is a different answer from a
 project that is not the one the reader meant.
+
+**`status` prints a corpus's `regenerate`, and `add` and `refresh` print each entry's and the
+note once**, each where the answer carries it and never requiring it: the version check admits an
+older service at the same `.dev` number (`distribution.md` §3), and such a service answers without
+the field.
 
 **`zikaron init` in a project with a cold model cache can report no reachable server, and a second
 run succeeds.** It is the only typed command that can meet this, because it is the only one that
@@ -3259,6 +3304,11 @@ or an actor — the same gap FINDINGS open question 16 records for the memory si
     the same search with every result whole, and each whole result is equal to its counterpart. A
     named entry's `end_line` is its chunk's and a whole result's its snippet's, which differ wherever
     `truncated` would be true, except for a one-line chunk cut inside its line.
+21. **`regenerate` is reported exactly where its corpus's `meta` holds it, and verbatim** (§8.4,
+    §8.5): `status` and `remove`'s snapshot report each readable corpus's text or `null`; every
+    `add` and `refresh` entry carries it exactly for the corpora that hold it; no `list` or `rename`
+    entry carries it; and an `add` or `refresh` answer carries `regenerate_note` exactly when one of
+    its entries carries `regenerate`; no other verb's answer carries it.
 
 ## 14. Decision index
 
@@ -3281,6 +3331,7 @@ One line each; the reasoning is in the section named.
 | K13 | A `snippet` is verbatim file content for the line range it reports | 8.3 |
 | K14 | A file whose front matter carries `zikaron-source` and `zikaron-source-blob` is linked to that source, and each of its results reports whether the source has changed since the document was written; read at index time, checked at search time | 7.7 |
 | K15 | Each group's first `knowledge_whole_results` results are whole and the rest named, with no further page; naming is presentation only, the cutoff is configuration, and nothing about it is stored | 8.3 |
+| K16 | A corpus's creator may say at `add` how its documents are regenerated; `status` reports it and every build answer for the corpus repeats it; stored in the corpus's own `meta`, fixed at creation, nothing inferred or hashed | 8.4, 8.5 |
 
 ## 15. Rejected alternatives
 

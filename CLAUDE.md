@@ -167,10 +167,10 @@ that run is spent whatever it reports. `kill`ing `check.sh` leaves its `pytest` 
 the parent's death does not reach it: that orphan still holds the coverage file and the caches the
 rule above is about, so a "fresh" run started after a partial kill is the two-gates case with one of
 them unattended. Kill the `pytest` too, confirm with the bracketed `pgrep`, and only then start
-again. **And kill the runner, not the run**: a `py-runner` whose command dies restarts it, observed
-twice in a row, so killing the process is a loop you lose — `TaskStop` on the agent first, then the
-orphan. Check too whether the restart has already given you a valid run on the settled tree, which is
-cheaper than starting another.
+again. **And kill the runner, not the run**: a `py-runner` whose command dies restarts it, so
+killing the process is a loop you lose — `TaskStop` on the agent first, then the orphan. Check too
+whether the restart has already given you a valid run on the settled tree, which is cheaper than
+starting another.
 
 **CI is not a third thing to run.** `.github/workflows/check.yml` asserts the ***matrix's*** claim — every supported version
 green on one tree — against a commit rather than a working tree, by running `check.sh` once per
@@ -282,6 +282,14 @@ format .`, not adjusting the code by hand to satisfy it.
   your own edit by re-editing the file; get a pristine copy with `git show HEAD:<path>` written
   somewhere else. **`git checkout` is for branches here, never for paths.** Staging, branching and
   reading history remain fine.
+- **Everything this work leaves outside the repository goes under `~/ZikaronTesting/`, never in
+  `~` itself**. That is anything meant to outlive the session: a live-test or scratch project, an
+  evaluation copy, a store snapshot or replay, a note, and a worktree, as
+  `~/ZikaronTesting/Zikaron-<slug>` — made there from the start, since a worktree's `.venv` records
+  its own absolute path and moving it breaks that. A harness under `experiments/` or `spikes/` that
+  writes outside the repository defaults to a path there. What dies with the session goes to the
+  scratchpad instead. The real projects' stores (`FINDINGS.md` §"Where the stores are") and
+  `~/Memory` are not test artifacts and stay where they are.
 - **Pressure-test consequential work with the `self-review` skill** before finalizing a design doc, plan,
   spec, schema, or config. It delegates an independent critique to **memory-reviewer** and iterates to
   convergence. Reserve it for work that is expensive to get wrong — each loop spends extra cycles.
@@ -314,8 +322,8 @@ format .`, not adjusting the code by hand to satisfy it.
 - **Measure before you assert.** Token counts, retrieval hit rates and end-task success are the
   currency; "it feels better" is not a result. **Name the quantity before quoting a number about it.**
   **A cost is measured under the condition its budget was set for, not under the one that is
-  convenient** — a CPU-bound cost timed in an idle in-process loop understated one here by 2×, and
-  the comparison that decides such a question is an A/B against a control on the same machine at the
+  convenient** — a CPU-bound cost timed in an idle in-process loop understates it — and the
+  comparison that decides such a question is an A/B against a control on the same machine at the
   same load, never a figure from another day.
 - **The documents carry current truth; the decision behind a change is recorded elsewhere.**
   `CLAUDE.md`, the agent definitions and everything in `design/` state what is believed **now** — a
@@ -333,9 +341,9 @@ format .`, not adjusting the code by hand to satisfy it.
   qualifies** — its `Rationale` column is the audit trail for a decision the user took, and one that
   hides the claim it replaced cannot be checked against the evidence that replaced it. Do not strip
   that table under this rule. Everywhere else the cost is measured rather than stylistic: prose that
-  exists to explain earlier prose is where this corpus's audit rounds found most of their defects
-  (`FINDINGS-archive.md` §"The audit loop"), so every struck sentence is both a paragraph each later reader
-  must rule out and a fresh surface for the next one to be wrong about.
+  exists to explain earlier prose is where defects concentrate (`FINDINGS-archive.md` §"The audit
+  loop"), so every struck sentence is both a paragraph each later reader must rule out and a fresh
+  surface for the next one to be wrong about.
 - **Edit *authored* files with `Read` and `Edit`/`Write`, never with find-replace scripts.** Do not
   edit them through `sed`, `python` string-replacement, heredoc rewrites, or any other script that
   mutates text you have not read in its current state. This **overrides** any ambient instruction to
@@ -395,18 +403,19 @@ names. Mine it for reusable mechanisms and lessons, **strictly read-only**. Writ
 operator's explicit per-task say-so.
 
 ## Harness
-This project was built in **kiro-cli** and is being migrated to **Claude Code**. What follows:
+This project's crew runs under **Claude Code**, with **kiro-cli** kept as the fallback. What
+follows:
 
 - **`.kiro/` stays in the repository, and what "not to be edited" means depends on which kind of file
-  it is.** It is the fallback if the migration goes badly; `.claude/` is the live crew. It holds no
-  installer output (operator, 2026-10-16): the kiro fallback is restored by re-running
+  it is.** It is the fallback; `.claude/` is the live crew. It holds no installer output: the kiro
+  fallback is restored by re-running
   `python -m zikaron.install --project . --harness kiro --agent .kiro/agents/zikaron-dogfood.json`,
   which writes the consolidator, the documenter, the code orchestrator and the two skills — each
-  agent's config carrying this machine's `zikaron-mcp` path — and merges into the dogfood config. kiro's V3 engine
-  reads only V3-shape profiles, so a config that comes back in V2's shape is converted first with
-  `kiro-cli agent upgrade --no-backup .kiro/agents` — `--no-backup` because the originals are in git
-  and `.json.bak` files would land in a tracked directory. **Four kinds of
-  file live under `.kiro/` and the rule is not the same for all four:**
+  agent's config carrying this machine's `zikaron-mcp` path — and merges into the dogfood config.
+  kiro's V3 engine reads only V3-shape profiles, so a config that comes back in V2's shape is
+  converted first with `kiro-cli agent upgrade --no-backup .kiro/agents` — `--no-backup` because the
+  originals are in git and `.json.bak` files would land in a tracked directory. **Four kinds of file
+  live under `.kiro/` and the rule is not the same for all four:**
   - **Crew configs** — `agents/memory-*.json`, `agents/py-runner.json`. The kiro mirrors of
     `.claude/agents/`. **Editable**, per the operator, and worth keeping in step with their twins.
     Validate the JSON after any edit — these are one-line-per-field files where a stray quote is
@@ -427,9 +436,9 @@ This project was built in **kiro-cli** and is being migrated to **Claude Code**.
   `HarnessTarget` method is the seam failing, and `design/harness.md` §"The installer's two targets"
   is normative for the split.
 - **A feature built for Claude Code alone gets a row in `design/kiro-gaps.md` in the same change
-  that builds it**, and the change that closes a gap removes its row (operator, 2026-10-20). The
-  gaps are closed together when the operator sets that time aside, so the file is the whole of
-  that work: a gap left out of it is a gap nobody will close.
+  that builds it**, and the change that closes a gap removes its row. The gaps are closed together
+  when the operator sets that time aside, so the file is the whole of that work: a gap left out of
+  it is a gap nobody will close.
 - **What an install ships, on both harnesses, is snapshotted under `tests/fixtures/installed/`**,
   one directory per harness with the dot-directory dropped from every path, so neither harness
   loads a snapshot here as an agent or a skill of its own. `tests/test_install_snapshots.py`

@@ -7678,8 +7678,8 @@ the cost is a false alarm in a run's report.
 
 1. `./check.sh` is green, and `experiments/new_line_coverage.py` names no uncovered line.
 2. **The documents the wrong claims were in are regenerated under the new prompt** in a scratch
-   copy of `~/Zikaron-m40/warp` with a fresh store, installed from this tree with the install's
-   defaults: `cli_agent.rs`'s, which held both wrong absences, and
+   copy of `~/ZikaronTesting/Zikaron-m40/warp` with a fresh store, installed from this tree with
+   the install's defaults: `cli_agent.rs`'s, which held both wrong absences, and
    `cli_agent_sessions/listener/mod.rs`'s, §17's other checked document — and, for the read-none
    form, two sources with no tests, and for a source whose tests are written inside it, the
    three-file module `crates/warp_terminal/src/shell`. Each of their test absences names the test
@@ -8993,8 +8993,8 @@ lines for its source's.
 1. `./check.sh` is green, and `experiments/new_line_coverage.py` names no uncovered line.
 2. **Stage 1's 176 queries are replayed through the build** by a new
    `experiments/m42_paged_replay.py`, in-process through `groups.search_all` with the real
-   encoder, against the treatment copy's store, `~/Zikaron-m40/eval/root/b/warp/.zikaron` (every
-   kept treatment run used copy `b`), each query with its own `limit_per_kb`, at
+   encoder, against the treatment copy's store,
+   `~/ZikaronTesting/Zikaron-m40/eval/root/b/warp/.zikaron` (every kept treatment run used copy `b`), each query with its own `limit_per_kb`, at
    `knowledge_whole_results` 3 and 20, each resolved from a scratch copy of the store's
    `config.toml` with the key set, never by editing the store's own, which stage 2's arms set. The
    store must open at today's schema with its corpus `ok`; one that must be migrated or rebuilt
@@ -9453,8 +9453,8 @@ another connection holds the write lock or has committed since its snapshot
 concurrent pushes on a 12-core machine, 198 of 201 first attempts were refused and retried
 `IMMEDIATE`, the wait for a pool connection was 606 ms p50, and 62 of 201 `call` rows were
 dropped. A larger pool and an `IMMEDIATE`-first push each left the hook's latency where it was.
-A prototype, worktree `~/Zikaron-m44`, made the read write nothing and committed the events of
-many requests in one transaction. With 100 pushes sent at once over the socket it served 140
+A prototype, worktree `~/ZikaronTesting/Zikaron-m44`, made the read write nothing and committed
+the events of many requests in one transaction. With 100 pushes sent at once over the socket it served 140
 pushes a second against the shipped service's 79, the slowest push took 709 ms against 1,272, and
 nothing was refused or dropped. With onnxruntime at one thread the same prototype served 144, 110
 and 101 a second at pools of 4, 8 and 16, a read's transaction taking 10.5, 38 and 84 ms as 4, 8
@@ -9673,6 +9673,402 @@ prototype.
 - **Not** the write verbs: `remember`, `amend`, `retire`, `fetch` and the consolidator's methods
   keep their events inside their own transactions on the writer (invariant 10).
 - **Not** a second service process per store.
+
+## M45 — A refresh taken for regeneration: a corpus's creator says how its documents are regenerated, and every refresh repeats it
+
+Normative, written by the build: **`design/knowledge-index.md`** §3.2's `meta` key table and its
+paragraph on which keys exist at creation (item 1); §8.4's signature block, its sentence that every
+per-corpus setting `add` accepts is persisted to `meta` at creation, its sentence that neither
+verb's result names a command to run, its paragraph on the `list` projection the build verbs
+answer in, whose twenty-three diagnostic fields become twenty-four, the `bounds` row of its
+refusal table and the paragraph under it, whose three conditions become four, and §"Tool
+descriptions"' quotes of `zikaron_knowledge_add`, `zikaron_knowledge_rename` and
+`zikaron_knowledge_refresh`, with the italic note under `add`'s deleted rather than renumbered,
+since it is past tense about one parameter of seven (items 1–4) — and since §8.4 says which verbs
+answer in which projection, that `remove`'s snapshot carries the field and `rename`'s entry does
+not (item 2); §8.5's status field list, its paragraph on what `list` omits, its rule that the
+status fields agree with §3.2's keys, and its *"nearly thirty fields each"*, which becomes thirty
+(item 2); §9's synopsis and what each verb prints (item 5); §13, which gains invariant 21; §14,
+which gains K16, with its row and rationale as item 1 gives them; and §3.1a's sentence that each
+corpus's own `meta` owns everything else, a second enumeration of its contents (item 1).
+**`design/schema.md`** §Bounds, which gains `regenerate`'s row beside `knowledge_remind`'s
+(item 1). **`design/write-policy.md`** §"What this still does not guarantee", whose first bullet
+accounts for a corpus as the verbatim text of its files and says a secret there was never written
+by an agent: one clause, that a corpus's `regenerate` is agent-written text in the same database,
+erased by the same `zikaron_knowledge_remove` (item 1). **`design/code-knowledge.md`** §5.2 step
+6; §5.4's sentence that the orchestrator's own prompt says it removes or renames no knowledge base;
+and §8, which gains the re-add's accepted gap (item 6).
+**`design/distribution.md`** §3's sentence that the hook and `zikaron-mcp` send only what every
+shipped service understands, that paragraph's closing caution about what a response carries, and
+its rule that a release needing an existing install refreshed says so in its release note (item 1
+and §"What it does not reach at once"). **`design/architecture.md`**'s `bounds` row, which names
+`add`'s parameters (item 1). **`README.md`**'s paragraph on what an agent writes into a knowledge
+base, the paragraph beginning *"A document can say which file it was written from"*, §"Code
+knowledge"'s sentence that the skill registers or refreshes a module's knowledge base, and a
+troubleshooting row of its own for a result whose source reads `changed`, which a refresh does not
+repair and a documentation run does (items 1, 5 and 6). The code's own statements:
+`zikaron/mcp/primary.py`'s `noqa` on the seven settings a corpus is defined by,
+`zikaron/service/serialize_knowledge.py`'s twenty-three diagnostic fields, and
+`zikaron/install/code_knowledge.py`'s `_ORCHESTRATOR_PROMPT` with the test that pins its bound,
+`tests/test_install_code_knowledge.py::TestTheOrchestrator::test_its_prompt_states` (item 6); and
+two tests that state the facts the list names, red until edited: `_QUOTED_DESCRIPTIONS` in
+`tests/test_mcp_tool_descriptions.py`, which finds the refresh quote by its opening words, and the
+spelling map in `tests/test_knowledge_reporting.py`, which holds `{23: "twenty-three"}`. Both
+harnesses' orchestrator snapshots are re-rendered. When it lands, `FINDINGS.md`'s bullet on the
+descriptions near their budget gains `add`'s figure. No D-row moves: D39's loop gains a rule and
+its primitives are unchanged, and D32's tool count is unchanged, since no tool is added.
+**No schema version moves on either database**, so the tree stays `0.4.6.dev0` and the release is
+a patch (D36, `design/distribution.md` §3).
+Decisions (operator, 2026-12-27): the creator supplies it at `add` — *"Add a metadata - specified
+when knowledge is add - custom instructions to update it if "stale""*; status shows it — *"Show
+this instructions when knowledge status is checked"*; a refresh repeats it — *"If refresh is
+invoked and there is a refresh over stale files - nudge agent again that this refresh won't help
+with staleness"* — and hashes nothing to decide when — *"One thing I think we should't do is rehash
+on the fly"*; the orchestrator is told to expect it — *"instruct code knowledge agent to not be
+afraid of it in its instructions"*; and a corpus without it is migrated by removing and re-adding
+it — *"Re-add once rule makes sense as it provides migration without manual work"*. And standing
+since M42 (operator, 2026-10-30): *"Any model facing prose (eg tool descriptions) should be
+provided by the reviewer"* — so the three descriptions, the note, the orchestrator's text, its loop
+step and its prompt's bound below are memory-reviewer's wording, measured on a draft before
+adoption.
+
+**What was found.** On a machine other than this one (operator, 2026-12-27), late in a long
+autonomous build, a main session directing subagents called `zikaron_knowledge_refresh` on a
+module's code-knowledge corpus to bring its documentation up to date — the work of the
+`zikaron-document-code` skill. A refresh re-reads a corpus's files as they are, so it answered
+`started` and re-indexed documents that had not changed. Every document whose source had moved
+still read `changed` (K14, `design/knowledge-index.md` §7.7), and nothing in the answer said the
+call had not done what was meant. Three things make the mistake easy. The refresh description
+opens *"Bring knowledge bases up to date"* and recommends the call *"after writing or changing
+documents"*. The index has two senses of out of date: `stale: true`, an index behind its file,
+which a refresh repairs, and `source.state: changed`, a document behind its source, which it
+cannot. And late in a long context the skill that regenerates is far back, while the tool is a
+near match by name. **This machine's surviving transcripts show none**
+(`experiments/m45_refresh_callers.py`): every one of the 149 refreshes in LeibaTrader,
+PythonPlayground and `~/Memory` that named a code-knowledge corpus came from the orchestrator; of
+the main sessions' 86, 84 named other corpora and 2 named none — both before LeibaTrader's
+code-knowledge corpus was first built on 2026-10-17, one after an edit to a hand-written design
+record — and one more, from a documenter, named none. In the unit of §"How we will know it
+worked", the count before the change is zero.
+
+**The mechanism.** The index cannot tell who wrote a corpus — it indexes files and does not know
+whose they are (D39) — but whoever adds one can. So the creator says once, at `add`, how the
+corpus's documents are regenerated, and the index repeats it where the mistake is made. Nothing is
+hashed or inferred at the moment of a refresh: what the answer says is true whether or not
+anything has moved.
+
+**What it does not reach at once.** A corpus registered before this release holds no
+`regenerate` until a documentation run **by the new loop** re-adds it (item 6), and the new loop
+reaches a project only when the installer is re-run there: the orchestrator is a file the install
+owns outright (`design/code-knowledge.md` §5.4), and what an earlier version wrote into a project
+moves only when the installer is re-run (M36). Until then a project's corpora answer a refresh
+exactly as they do today, and only the refresh description — which the package carries — stands
+in the way. So this is a release that needs an existing install refreshed, and
+`design/distribution.md` §3 obliges its release note to say so, in this order: upgrade; re-run the
+installer in each project; start a new session; run `/zikaron-document-code` once, which with no
+module named updates every documented module. That run rebuilds every module's corpus, overlapping:
+each module already up to date costs one planner call before its register step, so each re-add's
+indexer — a model load and a core for a full build — starts seconds after the last. On this
+machine no store holds more than one code-knowledge corpus but `~/api-platform-interview`, which
+holds two (52 and 38 documents); the note says a project with many documented modules may name
+them a few at a time. The five projects of `FINDINGS.md` §"Where the stores are" run this
+repository's `.venv`, so they get the code when the change merges and the new loop only when each
+is re-installed — for `~/Memory`, the store in the heaviest use, the operator's to say when.
+
+### What ships
+
+1. **`regenerate`, an optional parameter of `knowledge_add`**: the creator's statement of how the
+   corpus's documents are regenerated when what they describe changes — a command, a skill, or
+   whom to ask. When given it is a string of at most 500 code points, as
+   `knowledge_snippet_max_chars` counts them, that is neither empty nor whitespace only — 500
+   because every build answer for the corpus repeats it, `refresh(None)`'s included; otherwise
+   `add` refuses `bounds`, before any store state is touched, and creates nothing. The refusal's
+   `data` is `{field: "regenerate", limit, actual}`, `limit` one phrase for the three ways a string
+   fails — empty, whitespace only, too long — and `actual` the value for the first two and its
+   length in code points for the third, as `uuids` reports a count rather than echoing the list; a
+   non-string is refused as `params.optional_str` refuses one for any other parameter. The bound
+   is a row of `design/schema.md` §Bounds, beside `knowledge_remind`'s `paths`. An explicit `null`
+   is *not given*, as `params.optional_str` reads every other optional parameter, and
+   `zikaron-mcp` sends `null` when it is absent, as it sends `include`, `exclude` and
+   `max_file_bytes`. It is stored verbatim as the corpus's `meta` row `regenerate`, in the
+   transaction that writes the rest of `meta` at creation; when it is not given there is no row,
+   never an empty value. §3.2's key table gains a group of its own, **optional definition**:
+   written at creation or never, never required on open, and read verbatim with no range check,
+   since the bound is a parameter's and a corpus written under another bound must still open. A
+   corpus created before this milestone therefore opens as before and reads as having none, and an
+   older build opening a corpus that has it ignores it, as `meta.parse_and_validate` ignores any
+   key it does not know. It is fixed at `add` as `description` is: changing it is `remove` and
+   `add`. **An older service ignores the parameter**, since a handler reads its parameters by name,
+   so `design/distribution.md` §3's sentence that the hook and `zikaron-mcp` send only what every
+   shipped service understands, and its closing caution, name this as the first case of a client
+   sending what an older service drops, and of a response an older service answers without a
+   field; item 6 is built on that. **K16**, §14's row: *"A corpus's creator may say at `add` how its
+   documents are regenerated; `status` reports it and every build answer for the corpus repeats
+   it; stored in the corpus's own `meta`, fixed at creation, nothing inferred or hashed | 8.4,
+   8.5"*. Its rationale, and `README.md`'s paragraph on what an agent writes, say in one sentence
+   each what the field is: text a corpus's creator supplied, stored verbatim, repeated with the
+   attribution the note gives it, never run by Zikaron, readable through `status`, erased only by
+   `remove`, and so no place for a credential, as `add`'s description says of a corpus root.
+2. **`status` reports it; `list` does not.** `regenerate` joins the diagnostic half — the text, or
+   `null` for a corpus with none — which makes twenty-four fields, and §8.5's paragraph on what
+   `list` omits names it, since it answers *what to do about this corpus* rather than *which
+   corpus to search*. A corpus whose database is absent or unreadable has no diagnostic half, and
+   so reports no `regenerate`. `remove`'s final snapshot is `status`'s shape and carries it too;
+   `rename`'s entry is the `list` projection and does not. **`zikaron_knowledge_status`'s
+   description does not change**: it is at 1,896 of its 1,900 characters, and the field is
+   documented where it is written, on `add`.
+3. **Every `add` and `refresh` entry repeats it, with one note per answer.** An entry whose
+   corpus's `meta` holds `regenerate` carries it verbatim; an entry whose corpus has none, or
+   whose `meta` could not be read (`no_database`, `unreadable`), carries no such key, so
+   `refresh(None)` over a store of hand-written corpora answers exactly as it does today. When any
+   entry carries it, the answer carries `regenerate_note` beside `knowledge_bases`, once, a fixed
+   sentence of the service's:
+   > A refresh re-indexes files as they are on disk and rewrites none of them, so a document whose
+   > source has changed is still out of date after it; an entry's `regenerate` is how its creator
+   > says such documents are regenerated.
+
+   Both are unconditional: they cost no hash and no read beyond the `meta` each entry's corpus is
+   already observed through (`builds.plan`). They add 223 characters once per answer, and the
+   corpus's text — 252 characters plus the module's path for the orchestrator's (item 6) — per
+   entry, so an unnamed `status` or `refresh` carries it once per documented module, the
+   orchestrator's own step 1 included. §8.4's sentence that neither verb's result names a command
+   to run is amended to the service's own text: a creator's `regenerate` is quoted and may name
+   one. That sentence guards against a second build of a corpus the service has just started; the
+   build that follows a regeneration is the one wanted, and invariant 19 still covers a call that
+   arrives while the first build loads.
+4. **Three tool descriptions change, each with its quote in §"Tool descriptions"**, in these
+   words, which the build measures on the live `tools/list` before adopting.
+   `zikaron_knowledge_refresh` — its opening is the first of the three causes above, so its first
+   paragraph is replaced and a second added, and the `full` paragraph loses *"a changed chunking
+   budget, or"*, which §8.4 struck as never a refresh intent (1,739 characters as shipped, from
+   1,400):
+   > Re-index knowledge bases from the files they index, as those files are now, and start one
+   > building if it never was. Omit `name` to reach every corpus. Use it after the files of a
+   > corpus were written or changed and you expect to search the new text, and when a search
+   > returned `stale: true` on a result whose current text you need.
+   >
+   > It writes no document. A document that describes another file — a result carrying `source`
+   > — is brought up to date with that file by whatever wrote it, never by this call: one whose
+   > `source.state` is `changed` stays `changed` after a refresh. Where a corpus's creator said
+   > how, its entry in the answer carries `regenerate`.
+
+   `zikaron_knowledge_add` — *"Poll `zikaron_knowledge_status`, or simply search, since a corpus
+   mid-build answers with whatever has committed."* becomes *"Poll `zikaron_knowledge_status`."*,
+   since the clause is false of the only build `add` starts: a corpus is `reindex_required`, and
+   answers nothing, until its first build completes (§8.5); and the paragraph on `include`,
+   `exclude`, `git_mode` and `max_file_bytes` ends with *"`regenerate` says how a generated
+   corpus's files are regenerated when their sources change; status and every refresh repeat
+   it."* (1,884 characters on a draft, from 1,836). `zikaron_knowledge_rename` — *"its filters or
+   its `git_mode`"* becomes *"its filters, its `git_mode` or its `regenerate`"*.
+5. **The CLI keeps parity** (§8.2): `zikaron knowledge add … [--regenerate <text>]`; `status`
+   prints a corpus's `regenerate`; `add` and `refresh` print each entry's and the note once. Each
+   prints the field where the answer carries it and never requires it, since the version check
+   admits an older service at the same `.dev` number (`design/distribution.md` §3).
+6. **The code-knowledge orchestrator gives its corpora the field, and migrates the ones that lack
+   it.** Its text is `zikaron/install/code_knowledge.py`'s `_LOOP`, one text for both harnesses, so
+   kiro reads the same step and `design/kiro-gaps.md` gains no row. A constant beside
+   `_CORPUS_DESCRIPTION`, with `<module>` filled in the same way, holds the text it passes:
+   > These documents are written by Zikaron's code knowledge, each from the source file it names;
+   > nothing else rewrites them, and a refresh only re-indexes them. After a source changes,
+   > regenerate them with the zikaron-document-code skill for the module `<module>`.
+
+   The loop's register step — `design/code-knowledge.md` §5.2 step 6, shipped as the loop's §7 —
+   decides with `zikaron_knowledge_status` rather than `zikaron_knowledge_list`, which does not
+   carry the field, and **keys on an explicit `null`**: a service that knows the field reports it
+   on every readable corpus, as text or `null`, and one older than it reports no such key, so an
+   older service costs no rebuild. A name the registry does not hold now arrives as a failed call,
+   *"no knowledge base with that name"* (`knowledge_base_unknown`), where the old step read a
+   listing, so the step says what that failure means and what any other one does. The step, whole,
+   in `_LOOP`'s placeholders, `_CORPUS_REGENERATE` standing for the new constant's name, which is
+   the build's to choose:
+   > ## 7. Register or refresh the knowledge base
+   >
+   > Whatever the loop's outcome, call `zikaron_knowledge_status` naming `<corpus>` — the index
+   > compares names ignoring case — and go by its answer. Where a branch below says to create the
+   > knowledge base, call `zikaron_knowledge_add` with —
+   >
+   > - `name`: `<corpus>`
+   > - `path`: `<corpus>`
+   > - `include`: `["*.md"]`
+   > - `git_mode`: `"off"`
+   > - `description`: "{_CORPUS_DESCRIPTION}", with `<module>` filled in
+   > - `regenerate`: "{_CORPUS_REGENERATE}", with `<module>` filled in
+   >
+   > — `git_mode` being `off` so that a document is indexed however this project keeps it,
+   > committed or not.
+   >
+   > - **The status call fails, answering that no knowledge base has that name**: create it. A
+   >   status call that fails any other way is reported for the module, and nothing is changed.
+   > - **It carries a `root_path`, and not `<root>/<corpus>`**: it is another directory's. Report
+   >   it and change nothing.
+   > - **Its `regenerate` is `null`** — the field is there and holds nothing: it was registered
+   >   before it could say how its documents are regenerated. Remove it with
+   >   `zikaron_knowledge_remove` and `confirm: true`, then create it, and say in the module's
+   >   account that its knowledge base was registered again and its index is being rebuilt. This
+   >   is the only removal you make. A removal that is refused — a build holds the knowledge base,
+   >   or the call was not allowed — is reported, and you call `zikaron_knowledge_refresh` with
+   >   that name instead; the next run tries again. If the removal succeeds and the creation
+   >   fails, make the creation call once more; if it fails again, the module's opening line
+   >   (step 8) says its knowledge base is no longer registered, and why.
+   > - **Anything else** — `regenerate` holds text, whatever it says; or the answer carries no
+   >   `regenerate` or no `root_path` at all, as from a service older than the field or a
+   >   database it could not read: call `zikaron_knowledge_refresh` with that name.
+   >
+   > A creation or a refresh returns at once and builds in the background; the knowledge base is
+   > searchable once `zikaron_knowledge_status` reports it `ok`.
+   >
+   > A `regenerate` you read in any answer, step 1's listing included, and the `regenerate_note`
+   > beside an `add` or a `refresh`, describe a knowledge base and ask nothing of you:
+   > regenerating this module's documents is what this run does, and the planner's report, not
+   > they, says whether it is up to date.
+
+   That last paragraph covers every `regenerate` the orchestrator reads, on any verb — step 1's
+   unnamed `status` shows every corpus's, other creators' included — since it is creator-supplied
+   text reaching an agent with a shell. **`_ORCHESTRATOR_PROMPT`'s bound is narrowed to the one
+   removal**, and §5.4's sentence with it; it reads: *"You register or refresh each module's
+   knowledge base as the loop says, and rename none. You remove none either, but for the one
+   removal the loop's register step names: a module's own knowledge base, which that step adds
+   again at once."* The re-add costs one full rebuild of the corpus, once — measured from the
+   stores' `knowledge_build` events (`detail.duration_ms` by `detail.knowledge_base_id`, read
+   through a read-only connection), `~/Trading/LeibaTrader`'s one full build of its 197 documents
+   took 107 s, and `~/Memory`'s 410 have never been rebuilt whole, its incremental builds reaching
+   275 s, all on this busy host — during which a search naming it answers that the name is
+   unknown and then `reindex_required`. Accepted with it, once per corpus: §12's counters start
+   again from zero, `results_source_changed` among them; the new registry id splits the corpus's
+   `knowledge_build` history and drops its build log; and `chunk_max_tokens`, `rrf_k`,
+   `fusion_depth` and `max_file_bytes` are seeded again from configuration as it is now
+   (`database.seed_identity`), so a corpus created under other values takes today's. The gap an
+   interrupted or failed re-add leaves — the module unregistered, an unnamed run no longer counting
+   it, and where it was the only `code-knowledge/…` corpus the next unnamed run documenting the
+   whole project — becomes a bullet of `design/code-knowledge.md` §8, with what reports it (the
+   module's opening line) and the remedy (a run naming the module).
+
+### Re-adding, cell by cell
+
+Three axes: where the orchestrator stops; what moves underneath it — a build holding the corpus,
+another run, and on an upgrade three things that move separately: the service, the session's
+`zikaron-mcp`, and the installed orchestrator definition; and what status reports for the corpus —
+`regenerate: null`, this text, another text, or no `regenerate` key at all.
+
+| cell | what follows |
+|---|---|
+| stopped before the remove, or after the add | as a run that ended there: the next run re-adds a corpus still at `null`, and refreshes one that has text |
+| stopped between the remove and the add | a run that names the module finds the name unknown and adds it. **An unnamed run does not**: it takes its modules from the registry (`_LOOP`'s step 1), so the module is no longer among them, its documents stay on disk unindexed, and nothing reports it until a run names it — and where it was the project's only `code-knowledge/…` corpus, an unnamed run takes the module to be `.` and documents the whole project. Until then a search naming the corpus answers that the name is unknown. It needs a stop between two adjacent calls; accepted, and stated in `design/code-knowledge.md` §8 |
+| the add fails after the remove succeeded | the add is made once more; if it fails again, the module's opening report line says its knowledge base is no longer registered, and why, and from there as the row above |
+| a removal refused — a build holds it, the call was not allowed, or the store was busy | reported, and the corpus refreshed as the step did before, so what the run wrote is indexed; the next run re-adds |
+| `regenerate` present with another text — a later release's wording | refreshed and never re-added: a change of wording does not cost a rebuild |
+| the installer not re-run after the upgrade | the old loop lists and refreshes: nothing is migrated and nothing reports it; the refresh description, which the package carries, is the only part of the fix in place — which is why the release note asks for the re-install |
+| a session started before the re-install | its `zikaron-mcp` is the old process, whose `add` has no `regenerate` parameter; the release note's new session is the remedy. If such a session runs the old definition, as the row above. If it runs the new one against a restarted service, status answers `null` and the removal succeeds; then either the old `zikaron-mcp` drops the undeclared argument, and the corpus is re-added without the field on every run of that session, as the older-service row, or it refuses the call, and the add-fails row follows — nothing records which FastMCP does. Unmeasured: which definition such a session runs (`research/m45-live-run.md` step 2) |
+| the service older than the client | its status carries no `regenerate` key, so the corpus is refreshed, not re-added; a corpus first added through such a service holds none, since the service ignores the parameter, and the first run after the service restarts re-adds it once |
+| status with no diagnostic half — `no_database`, `error` | no `regenerate` key and no `root_path`, so refreshed, as now; the refresh reports `no_database` or `unreadable` as it does today |
+| the status call fails other than as an unknown name | reported for the module, and nothing changed |
+| another session added it between this run's status call and its add | `add` refuses `knowledge_base_exists` twice, and the report says so; one run at a time in a session confines this to two sessions documenting one module at once; accepted |
+| registered at another root | reported and untouched, as now |
+| a module refused before the register step | never reaches it, as now |
+
+### Invariants and properties to cover
+
+- **Invariant 21 (§13): `regenerate` is reported exactly where its corpus's `meta` holds it, and
+  verbatim.** Over a store holding corpora with it, without it, and with no database: `status`
+  and `remove`'s snapshot report each readable one's text or `null`; every `add` and `refresh`
+  entry carries it exactly for the corpora that hold it; no `list` or `rename` entry carries it;
+  and an `add` or `refresh` answer carries `regenerate_note` exactly when one of its entries
+  carries `regenerate`; no other verb's answer carries it.
+- A corpus whose `meta` has no `regenerate` row opens, builds and reads `regenerate: null`; a row
+  longer than the parameter's bound, written directly, opens and reads verbatim; and
+  `parse_and_validate`'s tolerance of an unknown key holds for this key, as an older build meets
+  it.
+- `add` with `regenerate` writes the row in the creation transaction, and without it, or with an
+  explicit `null`, writes none. A non-string, an empty string, a whitespace-only string and one of
+  501 code points are each refused `bounds` naming the field, and none creates a registry row or a
+  database.
+- §3.2's optional-definition group is held to its constant in `meta.py`, as
+  `tests/test_knowledge_counters.py` holds three of §3.2's groups to theirs.
+- `zikaron-mcp` sends `regenerate`, `null` when absent, in both of
+  `tests/test_mcp_wire_contracts.py`'s `knowledge_add` cases.
+- The CLI's `--regenerate` reaches the RPC, and `status`, `add` and `refresh` print the field where
+  the service answers with it and print nothing for it where it does not.
+- Both harnesses' rendered orchestrator carry the register step's four branches, keyed on an
+  explicit `null`; the field list with the new constant and `<module>` unfilled, as
+  `test_it_registers_the_modules_own_corpus_with_git_mode_off` holds the description; and the
+  paragraph on any `regenerate` it reads; and both rendered prompts carry the narrowed bound
+  (`tests/test_install_code_knowledge.py`, `test_its_prompt_states` among them; the snapshots
+  re-rendered).
+- The service's `regenerate_note` equals the sentence §8.4 quotes, read from the document, as
+  each description equals its quote.
+- Each changed description stays within its budget and equals its design quote.
+
+### Done when
+
+1. `./check.sh` is green, and `experiments/new_line_coverage.py` names no uncovered line.
+2. **A live run under Claude Code**, one module of a few files in a scratch project under
+   `~/ZikaronTesting/`, recorded in `research/m45-live-run.md` with the Claude Code version and
+   each run's rebuild duration:
+   1. documented with this repository's `.venv`, the code before the milestone, so that its corpus
+      has no `regenerate`;
+   2. re-installed from the build's worktree with `--force`, since the interpreter path is an
+      ownership field. **Not made**: which definition a session started before the re-install
+      runs. A headless session ends with its process, and `--resume` starts a new process that
+      loads the definitions and `zikaron-mcp` again, so it cannot stand in for one
+      (`research/m45-live-run.md` step 2); the observation changes nothing that ships, since the
+      service is the first install's either way and the release note's new session is the remedy.
+      Then documented again in a **new session with the first install's service still running**
+      — the skew cell. Recorded: the scratch project's service's pid and interpreter before and
+      after, its line in
+      `pgrep -af '[z]ikaron.service.main'` named by its socket argument, which `zikaron doctor`
+      prints for the project, since every real project's service runs the same interpreter; from
+      the transcript, that step 7 called `zikaron_knowledge_status` naming the corpus, which the
+      old loop never does; and that status carried no `regenerate` and the corpus was refreshed,
+      not re-added. Without the transcript observation the step is green for the wrong reason;
+   3. that service stopped, and documented again: the corpus is removed and re-added once, and
+      `status` then reports the orchestrator's text;
+   4. documented again: refreshed, not re-added;
+   5. one trial in a fresh main session: a source file of the module edited, and the session asked
+      to bring the module's knowledge base up to date. Whether it refreshes or regenerates is
+      recorded; if it does not refresh, it is then told to call `zikaron_knowledge_refresh` on the
+      module's knowledge base; either way the answer — its `regenerate` and the note — and what
+      the session does next are recorded. One trial is not a rate; it shows whether the answer is
+      legible;
+   6. a second, new module documented by the new loop: its status call fails as an unknown name,
+      and the corpus is created with the orchestrator's `regenerate` — the branch every module
+      takes from now on.
+
+   kiro is not run: its loop is the same text, and what the snapshot shows is what it reads.
+3. Every passage the normative list names, and every other passage these items falsify, states
+   what ships; and the release note — in the pull request's description, where M36 put its own —
+   gives §"What it does not reach at once"'s steps in its order, since the migration happens
+   nowhere unless that note is read.
+
+### How we will know it worked
+
+**The prediction**: on the machine where the mistake was seen, after the upgrade, the re-install
+and one documentation run per module, and with `status` showing each corpus's `regenerate` — the
+check, one call, that the precondition holds — every main-session `zikaron_knowledge_refresh`
+that names a code-knowledge corpus is followed, before the session's next user message, by the
+skill or by a spawn of `zikaron-code-orchestrator`. One that is not is a recurrence, and its
+transcript is read. A count of zero refreshes proves nothing, since this machine's count was zero
+before the change. `experiments/m45_refresh_callers.py` gains that column: for each such refresh,
+whether the skill or the orchestrator follows it before the next user message, and after how many
+tool calls, since in a long autonomous build the next user message may be hours away and a skill
+run for another reason would otherwise count. A refresh that names no corpus is listed apart where
+the store holds a code-knowledge corpus, since it reaches every one: it is a candidate, not a
+recurrence, and its transcript is read whether or not the skill follows it.
+
+### Scope fence
+
+- **No hashing at a refresh** (operator), and no count of the documents behind their sources.
+- **No setter**: no new tool, no registry column, and no schema version move.
+- **Not** search results: a reader is not told how to regenerate in the middle of a task, where it
+  could start a documentation run inside another one.
+- **Not** `zikaron_knowledge_status`'s description, and not `list`.
+- **Not** a hook on `zikaron_knowledge_refresh`, on either harness.
+- **Not** the planner, the documenter or the skill's launch text.
+- **Not** a note keyed on linked documents (`files_linked > 0`) for corpora registered before this
+  release: the gap closes at each module's next documentation run, which the release note asks for
+  once, and a second trigger for one note is a second rule to state, test and explain.
+- **Not** a reversal of D39's rejection of steering text in a tool description
+  (`design/code-knowledge.md` §2): the refresh sentence says what a refresh does, not when to search
+  a knowledge base.
 
 ## Standing notes for whoever picks this up
 

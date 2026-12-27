@@ -384,11 +384,13 @@ this procedure would reach it; under kiro it is inside the store and outside the
   2026-09-22, and it is the largest gap this section had: a corpus holds the **verbatim text of every
   file indexed into it**, in its own database, its own FTS5 index and its own vectors
   (`design/knowledge-index.md`). So a secret that reaches Zikaron inside an indexed *file* was never
-  written by an agent, is not in `memory.db`, and nothing above reaches it. **`zikaron_knowledge_remove`
-  destroys that corpus's index**; the file itself is yours to fix, and rotating the value remains the
-  only real remedy. *(This section was written as a complete account of where a leaked string can
-  survive, and `README.md` sends a user here for exactly that. It stayed complete-sounding through the
-  six milestones that added a second plaintext store.)*
+  written by an agent, is not in `memory.db`, and nothing above reaches it. One field there *is*
+  agent-written: a corpus's `regenerate`, the text its creator gave `zikaron_knowledge_add`, kept in
+  the same database. **`zikaron_knowledge_remove` destroys that corpus's index**, `regenerate`
+  included; the file itself is yours to fix, and rotating the value remains the only real remedy.
+  *(This section was written as a complete account of where a leaked string can survive, and
+  `README.md` sends a user here for exactly that. It stayed complete-sounding through the six
+  milestones that added a second plaintext store.)*
 - **`event.detail` is not covered, and one field of it is prose.** Event details store counts, not memory
   text — with one exception, `discard.detail.reason`, which is model-authored. If the secret could be in a
   discard reason, `DELETE FROM event WHERE memory_uuid = :u` as well.

@@ -548,7 +548,7 @@ def test_the_diagnostic_field_count_is_what_the_prose_about_it_says() -> None:
     so nothing here covers one.
     """
     declared = len(dataclasses.fields(reporting.Details))
-    spelled = {23: "twenty-three"}.get(declared, str(declared))
+    spelled = {24: "twenty-four"}.get(declared, str(declared))
     repo = Path(__file__).resolve().parent.parent
     for relative, phrase in (
         ("zikaron/service/serialize_knowledge.py", f"The {spelled} diagnostic fields"),

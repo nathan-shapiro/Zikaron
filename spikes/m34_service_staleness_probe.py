@@ -17,7 +17,7 @@ PROJ = Path(sys.argv[1])
 SRC = (
     Path(sys.argv[2]) / ".zikaron/memory.db"
     if len(sys.argv) > 2
-    else Path.home() / "zikaron-m34-replay/replay/.zikaron/memory.db"
+    else Path.home() / "ZikaronTesting/zikaron-m34-replay/replay/.zikaron/memory.db"
 )
 PHASE_D_SECONDS = 20.0
 

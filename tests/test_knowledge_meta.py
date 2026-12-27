@@ -62,11 +62,17 @@ class TestWhatIsWrittenAtCreation:
         for key in meta.TRANSIENT_KEYS:
             assert key not in written, key
 
-    def test_the_three_key_groups_do_not_overlap(self) -> None:
-        """Required, counter and transient are three disjoint sets, because each is handled by a
-        different rule — validated strictly, defaulted to zero, or allowed to be missing — and a
-        key in two of them would be handled by whichever rule ran last."""
-        groups = [set(meta.REQUIRED_KEYS), set(meta.COUNTER_KEYS), set(meta.TRANSIENT_KEYS)]
+    def test_the_four_key_groups_do_not_overlap(self) -> None:
+        """Required, counter, transient and optional definition are four disjoint sets, because
+        each is handled by a different rule — validated strictly, defaulted to zero, allowed to be
+        missing until a scan or a lock writes it, or written at creation or never — and a key in
+        two of them would be handled by whichever rule ran last."""
+        groups = [
+            set(meta.REQUIRED_KEYS),
+            set(meta.COUNTER_KEYS),
+            set(meta.TRANSIENT_KEYS),
+            set(meta.OPTIONAL_DEFINITION_KEYS),
+        ]
         for first in range(len(groups)):
             for second in range(first + 1, len(groups)):
                 assert not groups[first] & groups[second]
@@ -74,6 +80,25 @@ class TestWhatIsWrittenAtCreation:
     def test_what_is_written_round_trips_through_validation(self) -> None:
         identity = _identity(include_globs=("*.md",), exclude_globs=("draft/*",))
         assert meta.parse_and_validate(meta.defaults_at_creation(identity)) == identity
+
+    def test_regenerate_is_written_only_when_its_creator_gave_one(self) -> None:
+        assert meta.REGENERATE_KEY not in meta.defaults_at_creation(_identity())
+        given = _identity(regenerate="run make docs")
+        written = meta.defaults_at_creation(given)
+        assert written[meta.REGENERATE_KEY] == "run make docs"
+        assert meta.parse_and_validate(written) == given
+
+
+class TestRegenerateOnOpen:
+    def test_a_corpus_without_it_opens_and_reads_none(self) -> None:
+        assert meta.parse_and_validate(_rows()).regenerate is None
+
+    def test_it_is_read_as_stored_with_no_range_check(self) -> None:
+        """The bound is the parameter's: a corpus written under a larger one still opens."""
+        longer = "x" * (meta.REGENERATE_MAX_CODE_POINTS * 2)
+        rows = _rows()
+        rows[meta.REGENERATE_KEY] = longer
+        assert meta.parse_and_validate(rows).regenerate == longer
 
 
 class TestWhatIsRefusedOnOpen:

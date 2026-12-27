@@ -56,6 +56,9 @@ class TestTheKeysMatchTheDesign:
     def test_the_search_counters_are_exactly_what_the_design_lists(self) -> None:
         assert [*meta.SEARCH_COUNTER_KEYS, *meta.LINK_COUNTER_KEYS] == _keys_in_group("counters")
 
+    def test_the_optional_definition_is_exactly_what_the_design_lists(self) -> None:
+        assert list(meta.OPTIONAL_DEFINITION_KEYS) == _keys_in_group("optional definition")
+
     def test_every_reason_names_its_own_key_and_the_directory_count_is_not_one(self) -> None:
         """Pruning is not a skip reason: it excludes directories, and the total the reasons
         decompose is a count of files."""

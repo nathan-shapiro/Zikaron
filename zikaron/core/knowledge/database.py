@@ -47,8 +47,7 @@ class NewKnowledgeBase:
     command's parsed arguments and a tool call's validated payload — and a parameter list would
     let the two drift into accepting different things.
 
-    Everything here is already validated by the time one exists: `name` is normalized, `root` is
-    resolved, and `max_file_bytes` is either in range or absent.
+    Everything here is already validated by the time one exists.
     """
 
     name: str
@@ -58,6 +57,7 @@ class NewKnowledgeBase:
     exclude_globs: tuple[str, ...] = ()
     git_mode: meta.GitMode = meta.GitMode.TRACKED
     max_file_bytes: int | None = None
+    regenerate: str | None = None
 
 
 def seed_identity(
@@ -93,6 +93,7 @@ def seed_identity(
         rrf_k=config.get_int("rrf_k"),
         fusion_depth=config.get_int("fusion_depth"),
         max_file_bytes=spec.max_file_bytes if spec.max_file_bytes is not None else configured_cap,
+        regenerate=spec.regenerate,
     )
 
 

@@ -3250,6 +3250,11 @@ Plan:
 
 
 ## References
+- **M45's brief review (2026-12-27)** — `reviews/m45-regenerate-brief-review.md`.
+- **How Zikaron is used in `~/Memory` (2026-12-27)** — `research/memory-project-usage-audit-2026-12-27.md`
+  (its transcripts, 2026-08-17 to 2026-12-27, and a `VACUUM INTO` snapshot of its store: push and
+  fetch rates by prompt kind and agent, the scope test over 40 sampled writes, the code-knowledge
+  reminder's follow rate, errors and guard overrides, and a ranked list of changes).
 - **Zikaron on CPython 3.15 (2026-11-30)** — `research/python-315-install-probe.md` (what fails,
   the gate on 3.15 without onnxruntime, and which of a `requires-python` cap or `--python` steers
   uv, measured with uv 0.13.10) and `research/python-315-onnxruntime.md` (onnxruntime's `cp315`
@@ -7832,6 +7837,35 @@ and uv ignores `requires-python`'s upper bound (`research/python-315-install-pro
 amended: the documented command names `--python 3.14` as the newest of the supported 3.12–3.14,
 and `tests/test_check_gate.py` ties it, and every document listing the tested versions, to
 `check-matrix.sh`'s `minors`. The owed half is §"Owed work"'s 3.15 entry.
+
+## M44 as built (moved out of FINDINGS 2026-12-01, once it landed through PR #43 as `dd28d6f`)
+
+Moved byte-for-byte; "this file" inside it means `FINDINGS.md`. Released as `0.4.5`, tag `v0.4.5`
+on `dd28d6f`, 2026-12-01, on top of PRs #44–#46, the last of which claims an instruction marker by
+renaming it; the worktree `~/Zikaron-m44-build` and its branch are removed, this tree's `.venv` was
+re-installed, and the tree moved to `0.4.6.dev0`. The VM measurements are in §"Owed work".
+
+**In progress: M44, reads that write nothing and events committed in batches** — under 30–100
+agents on one store a push leased one of 4 pool connections across its embed and wrote its own
+events, so nearly every read was refused and retried and the access log dropped rows. Now
+`memory_search` and `memory_surface` embed before their lease, read in a transaction that writes
+nothing, and hand their rows to one event writer that commits many requests' rows a batch, the
+answer waiting for its batch (`design/build-plan.md` §M44;
+`research/hook-concurrency-2026-11-30.md`).
+**Built in the worktree `~/Zikaron-m44-build`** (branch `m44-event-writer`, its own `.venv`; its
+`experiments/` copies are the current ones), the brief and the build each reviewed to APPROVED
+(`reviews/m44-event-writer-review.md`, `reviews/m44-event-writer-build-review.md`). Decided in the
+build: `DEADLINE_MARGIN_MS` 20 → 300 (operator, 2026-11-30), above every claim-to-`recv` path
+measured (`research/m35-implementation-evidence.md` §"M44"). Measured: at 100 concurrent pushes
+136 a second against the shipped 78, with every row in the store (note §7). Lands through its pull
+request as `0.4.5` (operator, 2026-12-01: released sooner than later). Owed after the merge:
+`.venv/bin/pip install -e . --no-deps` here, so the five projects on this `.venv` report `0.4.5`
+(their installed artifacts are unchanged); once `v0.4.5` is tagged, the next change moves the tree
+to `0.4.6.dev0` and that install is repeated; and on the VM, `experiments/hook_concurrency.py`,
+`hook_concurrency_phases.py`, the note's §6 query, `experiments/m35_commit_path_margin.py` against
+a `VACUUM INTO` copy of that store — the margin was set on a 12-core host, and a VM of another
+character either returns time to every push or shows the margin short — and the size of
+`memory.db-wal` at the busiest, since a WAL restarts only when no reader is inside it.
 
 ## The milestone recap FINDINGS carried until 2026-11-23 (moved verbatim)
 

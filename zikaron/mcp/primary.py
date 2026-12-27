@@ -225,7 +225,7 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
 
     @mcp.tool
     async def zikaron_knowledge_add(  # noqa: PLR0913, PLR0917 — a tool's parameters *are* its
-        # schema: the seven a corpus is defined by is what a model is shown and what it fills in,
+        # schema: the eight a corpus is defined by is what a model is shown and what it fills in,
         # and collapsing them behind one object argument would hide every name and default from the
         # only reader that matters. The count is the design's own signature rather than a choice
         # made here.
@@ -236,6 +236,7 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
         exclude: list[str] | None = None,
         git_mode: str = "tracked",
         max_file_bytes: int | None = None,
+        regenerate: str | None = None,
     ) -> object:
         """Create a knowledge base over a directory of text files and start building its index. Use
         it for a body of written material this project should be able to search — a docs tree, a
@@ -255,12 +256,12 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
         (every file the filters admit) or `off`; outside a git work tree it degrades to `off`, and
         the result says so. `max_file_bytes` caps one file's size, default 1 MiB from project
         configuration; a file over it is skipped and counted under `over_size_cap` in
-        `zikaron_knowledge_status`, never truncated.
+        `zikaron_knowledge_status`, never truncated. `regenerate` says how a generated corpus's
+        files are regenerated when their sources change; status and every refresh repeat it.
 
         Returns as soon as the corpus exists, without waiting for the build — minutes over a whole
         tree. `state` is `reindex_required` until the first build completes: nothing is stored yet.
-        Poll `zikaron_knowledge_status`, or simply search, since a corpus mid-build answers with
-        whatever has committed.
+        Poll `zikaron_knowledge_status`.
 
         A name already taken is an error, never a reconfiguration. Nothing edits a corpus's root or
         filters in place: `zikaron_knowledge_remove` it and add it again; `zikaron_knowledge_rename`
@@ -277,6 +278,7 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
                 "exclude": exclude,
                 "git_mode": git_mode,
                 "max_file_bytes": max_file_bytes,
+                "regenerate": regenerate,
             },
         )
 
@@ -308,9 +310,9 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
 
         Use it when a corpus's name has stopped describing what it holds — the name and the
         description are what a later caller picks a corpus by, so a misleading one costs a search.
-        What it cannot change is the corpus's description, its root, its filters or its `git_mode`;
-        the description is fixed at `zikaron_knowledge_add` and the rest live in the
-        index itself, and changing them means `zikaron_knowledge_remove` plus
+        What it cannot change is the corpus's description, its root, its filters, its `git_mode` or
+        its `regenerate`; the description is fixed at `zikaron_knowledge_add` and the rest live in
+        the index itself, and changing them means `zikaron_knowledge_remove` plus
         `zikaron_knowledge_add`.
 
         Names are stored lower-cased and must be unique in this project, so a `new_name` already
@@ -320,10 +322,15 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
 
     @mcp.tool
     async def zikaron_knowledge_refresh(name: str | None = None, full: bool = False) -> object:
-        """Bring knowledge bases up to date with the files they index, and start one building if it
-        never was. Omit `name` to reach every corpus. Use it after writing or changing documents you
-        then expect to search, and when a search returned `stale: true` on a result whose current
-        text you need.
+        """Re-index knowledge bases from the files they index, as those files are now, and start one
+        building if it never was. Omit `name` to reach every corpus. Use it after the files of a
+        corpus were written or changed and you expect to search the new text, and when a search
+        returned `stale: true` on a result whose current text you need.
+
+        It writes no document. A document that describes another file — a result carrying `source`
+        — is brought up to date with that file by whatever wrote it, never by this call: one whose
+        `source.state` is `changed` stays `changed` after a refresh. Where a corpus's creator said
+        how, its entry in the answer carries `regenerate`.
 
         Returns immediately — a build runs detached and takes minutes over a large tree — with one
         `outcome` per corpus: `started` (a build is now running), `already_indexing` (one already
@@ -335,10 +342,10 @@ def register_primary_tools(mcp: FastMCP, connection: ServiceConnection) -> None:
         a human should look at).
 
         `full: true` reindexes every admitted file rather than only what changed. It is the
-        expensive one, and it is for when what moved is not the files: a changed chunking budget, or
-        content that was indexed through a filter that has since changed. Until each file is reached
-        its results report `stale: true`, which in this one case means *no evidence of currency*
-        rather than evidence of change.
+        expensive one, and it is for when what moved is not the files: content that was indexed
+        through a filter that has since changed. Until each file is reached its results report
+        `stale: true`, which in this one case means *no evidence of currency* rather than evidence
+        of change.
 
         Search stays available throughout, answering from what has committed, with
         `state: "indexing"` on that corpus's group.

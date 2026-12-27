@@ -19,6 +19,7 @@ what makes a renamed field a type error rather than a `KeyError` in front of a m
 """
 
 from dataclasses import dataclass
+from typing import Final
 
 from zikaron.core.knowledge import lock, reporting
 from zikaron.core.knowledge.builds import BuildObstacle, PlannedBuild
@@ -57,6 +58,7 @@ def _details_payload(details: reporting.Details) -> dict[str, object]:
         "include": list(details.include_globs),
         "exclude": list(details.exclude_globs),
         "max_file_bytes": details.max_file_bytes,
+        "regenerate": details.regenerate,
         "chunks": details.chunks,
         "bytes_indexed": details.bytes_indexed,
         "files_seen": details.files_seen,
@@ -187,17 +189,31 @@ def _build_entry(entry: PlannedBuild) -> dict[str, object]:
     `last_scan_started_at`, and `lock` on an `already_indexing` entry, are the two diagnostic
     fields a caller waiting for the build keys on (`knowledge-index.md` §9): the mark is the one
     this call's observation read, which for `started` is the one recorded beside the spawn.
+
+    `regenerate` is carried only where the corpus holds one, so an answer over corpora that hold
+    none is the shape it was before the field existed.
     """
     payload = KnowledgeBaseJson(status=entry.status, detailed=False).as_json()
     obstacle = entry.obstacle
+    details = entry.status.details
     payload["outcome"] = "started" if obstacle is None else obstacle.value
     payload["reason"] = None if entry.refusal is None else str(entry.refusal)
     payload["last_scan_started_at"] = entry.status.scan_mark
     if obstacle is BuildObstacle.ALREADY_INDEXING:
-        details = entry.status.details
         held = None if details is None else details.lock
         payload["lock"] = None if held is None else _lock_payload(held)
+    if details is not None and details.regenerate is not None:
+        payload["regenerate"] = details.regenerate
     return payload
+
+
+#: Said once beside the entries of an `add` or `refresh` answer that repeats a corpus's
+#: `regenerate`, in `knowledge-index.md` §8.4's words.
+REGENERATE_NOTE: Final = (
+    "A refresh re-indexes files as they are on disk and rewrites none of them, so a document "
+    "whose source has changed is still out of date after it; an entry's `regenerate` is how its "
+    "creator says such documents are regenerated."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,10 +223,13 @@ class KnowledgeBuildResult(RpcResult):
     One shape for both verbs and for both of `refresh`'s forms, so a caller parses one thing rather
     than three. Each entry is the **`list` projection** — name, description, state, files indexed,
     files remaining — in `status`'s own field names and vocabulary, which is what lets an agent
-    read the result it already holds instead of learning a second one. The twenty-three diagnostic
-    fields are deliberately not here, but for the two a caller waiting for the build keys on
-    (`_build_entry`): a verb that starts a build has no more of them to report than `list` does,
-    and `add`'s own description points a caller at `zikaron_knowledge_status` for the detail.
+    read the result it already holds instead of learning a second one. The twenty-four diagnostic
+    fields are deliberately not here, but for the two a caller waiting for the build keys on and
+    `regenerate` (`_build_entry`): a verb that starts a build has no more of them to report than
+    `list` does, and `add`'s own description points a caller at `zikaron_knowledge_status` for the
+    detail. `regenerate` is the exception because a refresh is where a caller mistakes re-indexing
+    for regenerating, so the answer to that call is where the creator's word belongs, with
+    `REGENERATE_NOTE` once beside it.
 
     `git_modes` is `add`'s own creation-time probe and is absent for a refresh, which runs none. It
     sits beside the per-corpus entries rather than inside them, under its own names —
@@ -227,9 +246,10 @@ class KnowledgeBuildResult(RpcResult):
     database_path: str | None = None
 
     def as_json(self) -> dict[str, object]:
-        payload: dict[str, object] = {
-            "knowledge_bases": [_build_entry(entry) for entry in self.planned]
-        }
+        entries = [_build_entry(entry) for entry in self.planned]
+        payload: dict[str, object] = {"knowledge_bases": entries}
+        if any("regenerate" in entry for entry in entries):
+            payload["regenerate_note"] = REGENERATE_NOTE
         if self.git_modes is not None:
             requested, effective = self.git_modes
             payload["requested_git_mode"] = requested

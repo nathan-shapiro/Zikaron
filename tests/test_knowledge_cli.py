@@ -35,6 +35,7 @@ from zikaron.knowledge import main as cli
 from zikaron.knowledge.indexer import detach
 from zikaron.knowledge.main import _age, main
 from zikaron.service import dispatch_knowledge
+from zikaron.service.serialize_knowledge import REGENERATE_NOTE
 from zikaron.service.spawned_builds import SpawnedBuilds
 
 #: A pid no process can have, so *not running* is a fact rather than a race with the scheduler.
@@ -709,6 +710,61 @@ class TestWhatTheOutputSays:
 
         with pytest.raises(NotImplementedError, match="invent"):
             asyncio.run(_go())
+
+
+class TestRegenerate:
+    """`--regenerate` reaches the service, and every verb prints the field where the answer carries
+    it — and nothing for it where an older service's answer does not."""
+
+    _TEXT = "run make docs after a source changes"
+
+    def test_add_sends_it_and_status_prints_it(
+        self, project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        path = str(project / "docs")
+        args = ("add", "docs", "--path", path, "--description", "d", "--regenerate", self._TEXT)
+        assert _run(project, *args) == 0
+        added = capsys.readouterr().out
+        assert f"regenerate {self._TEXT}" in added
+        assert REGENERATE_NOTE in added
+
+        assert _run(project, "status", "docs") == 0
+        assert f"  regenerate {self._TEXT}" in capsys.readouterr().out
+
+    def test_a_corpus_without_it_says_so_on_status_and_nothing_on_add(
+        self, project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert (
+            _run(project, "add", "docs", "--path", str(project / "docs"), "--description", "d") == 0
+        )
+        added = capsys.readouterr().out
+        assert "regenerate" not in added
+
+        assert _run(project, "status", "docs") == 0
+        assert "  regenerate \u2014" in capsys.readouterr().out
+
+    def test_a_refresh_prints_each_corpus_text_and_the_note_once(
+        self, project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for name in ("a", "b"):
+            path = str(corpus_root(project, name))
+            _run(project, "add", name, "--path", path, "--description", "d", "--regenerate", name)
+        capsys.readouterr()
+
+        assert _run(project, "refresh") == 0
+        printed = capsys.readouterr().out
+        assert "regenerate a" in printed
+        assert "regenerate b" in printed
+        assert printed.count(REGENERATE_NOTE) == 1
+
+    def test_an_answer_without_the_field_prints_nothing_for_it(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The version check admits an older service at the same `.dev` number, and such a
+        service's answers carry no `regenerate` at all."""
+        cli._report_build({"name": "docs", "outcome": "started"}, prog="zikaron knowledge")
+        cli._print_details({"name": "docs", "root_path": "/somewhere"})
+        assert "regenerate" not in capsys.readouterr().out
 
 
 class TestWhereTheCommandActs:

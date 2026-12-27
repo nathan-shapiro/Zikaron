@@ -92,10 +92,14 @@ stores the text with its line ranges. What an agent *does* write is the corpus's
 the name, description, root and filters it passes to `zikaron_knowledge_add`, of which
 `zikaron_knowledge_rename` changes the name alone, and the name and description come back on every
 search as the label on each group — plus a build's own metadata and the search counters
-described under [Files and logs](#files-and-logs). The agent reaches them through
-`zikaron_knowledge_search` and a handful of management verbs — every tool name carries its
-subsystem, `zikaron_memory_*` or `zikaron_knowledge_*`, so a model choosing between the two stores
-reads which one it is addressing before it reads a description. Consolidation never touches them.
+described under [Files and logs](#files-and-logs). A definition may also carry `regenerate`, the
+creator's word on how the corpus's documents are regenerated: stored verbatim beside the index,
+reported by `status`, repeated by every refresh under a note that a refresh regenerates nothing,
+never run by Zikaron, and erased only by removing the knowledge base, so no place for a credential.
+The agent reaches knowledge bases through `zikaron_knowledge_search` and a handful of management
+verbs — every tool name carries its subsystem, `zikaron_memory_*` or `zikaron_knowledge_*`, so a
+model choosing between the two stores reads which one it is addressing before it reads a
+description. Consolidation never touches them.
 
 ### The pieces
 
@@ -759,7 +763,10 @@ project directory; outside a repository the same command still gives the right a
 must close within the document's first 4,096 characters, and any other keys it carries are ignored.
 A block that names a link and gets it wrong — one key without the other, a hash in capitals — comes
 back `unverifiable` rather than looking unlinked. `zikaron knowledge status` counts the linked files and how often a
-search met a source that had moved.
+search met a source that had moved. **A refresh does not bring a `changed` document up to date** — it
+re-reads the document as it is — so whoever generates such documents can say how they are
+regenerated when adding the knowledge base, with `--regenerate <text>` or the tool's `regenerate`,
+and `status` and every refresh of it repeat that text.
 
 **An index holds the text of every file in it.** Do not point one at a directory holding
 credentials. The databases are `0600`, the same as `memory.db`, and they are under `.zikaron/`, so
@@ -815,11 +822,14 @@ one more leading underscore than the file has — `_report.py.md` for `report.py
 for `_report.py` — since Claude Code refuses a subagent a
 Markdown file named so — and **each module
 is a knowledge base of its own**: the skill registers `code-knowledge/src/billing/` as the knowledge
-base `code-knowledge/src/billing`, or refreshes it, so a search can keep to one module. A directory
-inside one you have documented, or containing one, is refused, since its documents would be
-indexed twice. **Whether you commit them is yours to decide**: each corpus is created with
-`git_mode: off`, so a document is searchable whether it is committed, uncommitted, or fetched from
-somewhere a build published it to.
+base `code-knowledge/src/billing`, or refreshes it, so a search can keep to one module, and gives
+it a `regenerate` naming the skill. A module documented before a release that added that field is
+registered again once, at its next documentation run, after the installer has been re-run in the
+project — which rebuilds its index once, and a search naming it answers nothing until that build
+completes. A directory inside one you have documented, or containing one, is refused, since its
+documents would be indexed twice. **Whether you commit them is yours to decide**: each corpus is
+created with `git_mode: off`, so a document is searchable whether it is committed, uncommitted, or
+fetched from somewhere a build published it to.
 
 **What a run needs.** The documenter can read files, write one and correct it in place, and use
 Zikaron's tools — the project's memory, which it may search and add to, and its knowledge bases,
@@ -1083,6 +1093,7 @@ symptoms it cannot see.
 | Claude Code: a documentation run reports the planner's command refused | `permissions.allow` in `settings.local.json` must carry `Bash(<venv>/bin/zikaron code-knowledge plan *)` naming the `zikaron` beside `.mcp.json`'s `zikaron-mcp`; an install made with `--no-trust-tools`, or one whose venv has since moved, leaves none that matches — re-run the installer |
 | a knowledge search returns nothing, or too little | `zikaron_knowledge_status` (or `zikaron knowledge status <name>`) — a corpus **refreshing** answers from what is already indexed, but one building for the first time answers nothing until it finishes. `reindex_required` means it has no usable index **right now**: never built, or a rebuild emptied it and was interrupted before it finished, or its database is gone, or the configured embedding model changed since it was built. `refresh` rebuilds it — and if it does not, the `log` line of `zikaron knowledge status <name>` names where that build wrote why |
 | knowledge results look wrong for the file on disk | the index has drifted; nothing refreshes it on a schedule. A result whose file changed since indexing is marked `stale` — run `refresh` |
+| a result's `source.state` is `changed` | the document is behind the file it describes, and a `refresh` does not fix that: it re-reads the document as it is. Regenerate the document — for code knowledge, `/zikaron-document-code <module>`; for any other corpus, what its `regenerate` in `zikaron knowledge status <name>` says |
 | `zikaron init` or `zikaron knowledge` refuses: "this project's service … runs …", or "… is older than this command … and names no version" | the running service is another version than the command — usually one started before an upgrade. Do what the message says: stop that process if the command is the newer install, or run the command from the install the project's hook and `.mcp.json` name |
 | "Agents not available for crew stages: zikaron-consolidator" | a profile that still carries kiro's `toolsSettings.crew.availableAgents` restricts which agents spawn: add `zikaron-consolidator`, `zikaron-documenter` and `zikaron-code-orchestrator` there yourself. The installer adds them only on a profile that also carries `allowedTools` beside `permissions`, the shape `kiro-cli agent create` writes, and leaves `toolsSettings` alone on any other |
 | consolidation seems stuck | ask to consolidate again — that takes the run over |
