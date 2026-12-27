@@ -290,12 +290,14 @@ what decides it, before any hashing; `Verification`'s own absent/wrong split now
 two remedies. A file the source never sends comes back from the fill as absent and goes to the forced
 re-fetch like any other verification failure.
 
-**Nothing deletes a file to repair it.** The cache stores content at `blobs/<etag>` with
-`snapshots/<sha>/<file>` as a symlink to it, and re-links without downloading when the blob exists
-and the pointer does not — so deleting the file and re-calling deletes the symlink, re-links the same
-corrupt blob, mismatches again, and reports *upstream differs* to a user whose disk is bad. The two
-diagnoses swapped. *(The deletions in this path are a proved-wrong snapshot being discarded, below —
-the opposite act, replacing nothing and fetching nothing — and `doctor`'s remedy for a wrong file,
+**Nothing deletes a file to repair it.** The cache reaches a file's bytes through `blobs/<etag>`,
+with `snapshots/<sha>/<file>` as a symlink to it; for a file served through xet, `blobs/<etag>` is
+itself a link into a content store at the cache's root. The cache re-links without downloading when
+the blob exists and the pointer does not — so deleting the file and re-calling deletes the symlink,
+re-links the same corrupt blob, mismatches again, and reports *upstream differs* to a user whose
+disk is bad. The two diagnoses swapped. *(The deletions in this path are a proved-wrong snapshot
+being discarded, below — the opposite act, replacing nothing and fetching nothing — and `doctor`'s
+remedy for a wrong file,
 which tells a user to remove the snapshot for the same reason: it is what makes the next start
 re-acquire down the path that verifies.)*
 
