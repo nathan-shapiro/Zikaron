@@ -25,7 +25,8 @@ touching an API object when the tree cache is missing. So the sequence is warm, 
 the warm call says the files are not all here.
 
 **The one re-fetch is `force_download=True`, and nothing here deletes a file in order to replace
-it.** The cache stores content at `blobs/<etag>` with `snapshots/<sha>/<file>` as a symlink to it,
+it.** The cache reaches a file's bytes through `blobs/<etag>` — for a file served through xet, a
+link into a content store at the cache's root — with `snapshots/<sha>/<file>` as a symlink to it,
 and when the blob exists and the pointer does not, `snapshot_download` re-links without downloading.
 So deleting the file and calling it again deletes the symlink, re-links the same corrupt blob,
 mismatches again, and reports *upstream differs* to a user whose disk is bad — the two diagnoses
