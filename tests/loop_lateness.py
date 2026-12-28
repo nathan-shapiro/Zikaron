@@ -34,7 +34,7 @@ import asyncio
 import contextlib
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from typing import Final
 
@@ -56,19 +56,21 @@ class Lateness:
 
 
 @contextlib.asynccontextmanager
-async def loop_lateness() -> AsyncIterator[Lateness]:
+async def loop_lateness(clock: Callable[[], float] | None = None) -> AsyncIterator[Lateness]:
     """The running loop's lateness while the block runs, final once the block has exited.
 
     The tick in flight at exit is counted too: a stall that ends just as the request answers may
-    let the request's continuation run before the tick that slept through it.
+    let the request's continuation run before the tick that slept through it. `clock` replaces the
+    loop's own, for a test of the meter itself; it is read at entry, once per tick and at exit.
     """
     loop = asyncio.get_running_loop()
-    lateness = Lateness(_due=loop.time() + _TICK_SECONDS)
+    read = clock or loop.time
+    lateness = Lateness(_due=read() + _TICK_SECONDS)
 
     async def measure() -> None:
         while True:
             await asyncio.sleep(_TICK_SECONDS)
-            now = loop.time()
+            now = read()
             lateness._count(now)
             lateness._due = now + _TICK_SECONDS
 
@@ -79,18 +81,21 @@ async def loop_lateness() -> AsyncIterator[Lateness]:
         meter.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await meter
-        lateness._count(loop.time())
+        lateness._count(read())
 
 
 @contextlib.contextmanager
-def thread_lateness() -> Iterator[Lateness]:
-    """A ticking thread's lateness while the block runs, final once the block has exited."""
-    lateness = Lateness(_due=time.monotonic() + _TICK_SECONDS)
+def thread_lateness(clock: Callable[[], float] = time.monotonic) -> Iterator[Lateness]:
+    """A ticking thread's lateness while the block runs, final once the block has exited.
+
+    `clock` replaces `time.monotonic` on `loop_lateness`'s terms.
+    """
+    lateness = Lateness(_due=clock() + _TICK_SECONDS)
     stop = threading.Event()
 
     def measure() -> None:
         while not stop.wait(_TICK_SECONDS):
-            now = time.monotonic()
+            now = clock()
             lateness._count(now)
             lateness._due = now + _TICK_SECONDS
 
@@ -101,4 +106,4 @@ def thread_lateness() -> Iterator[Lateness]:
     finally:
         stop.set()
         meter.join()
-        lateness._count(time.monotonic())
+        lateness._count(clock())
