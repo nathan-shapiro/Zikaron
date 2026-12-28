@@ -56,8 +56,8 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 
 ## Current state — resume here
 
-**M0–M44, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #43 as
-`dd28d6f`, and between M43 and M44 three fixes: the planner's allow rule with the escaped
+**M0–M46, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #53 as
+`397b58b`, and between M43 and M44 three fixes: the planner's allow rule with the escaped
 document name, through PR #41 as `ec8c844`; the Python 3.15 install (D36's `--python 3.14`),
 through PR #42 as `90d12ab`; and an instruction marker claimed by a rename, since two racing
 unlinks once both won on macOS, through PR #46 as `127795b`. Each milestone's record is in
@@ -65,57 +65,23 @@ unlinks once both won on macOS, through PR #46 as `127795b`. Each milestone's re
 allow rule as built" and §"The Python 3.15 install fix as built" — and its brief in
 `design/build-plan.md`; the Warp evaluation's results are in `research/m40-evaluation.md` §4–§6.
 
-**Release.** `0.4.5` is released (tag `v0.4.5` on `dd28d6f`, 2026-12-01), a patch carrying M44
-and the rename claim; the tree is at `0.4.6.dev0`, and this `.venv` re-installed at it. A minor
-bump means a `meta.schema_version` bump and nothing else (D36, `design/distribution.md` §3).
+**Release.** `0.4.6` is set by the release pull request (operator, 2026-12-27), a patch carrying
+M45, M46 and PRs #47 and #49–#52 (`FINDINGS-archive.md` §"M45 as built, and the bumps released
+with it" and §"M46 as built"); the operator tags `v0.4.6` once it merges. Then the next change
+moves the tree to `0.4.7.dev0` and this checkout's `.venv` is re-installed
+(`.venv/bin/pip install -e . --no-deps`). This checkout is at `main` and the five projects on its
+`.venv` run that code. A minor bump means a `meta.schema_version` bump and nothing else (D36,
+`design/distribution.md` §3).
 
 **Owed, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic through
-`/feedback`; and once M45 lands, re-install each of the five projects of §"Where the stores are",
-start a new session, and run `/zikaron-document-code` once — `~/Memory`'s timing yours — since
-the new orchestrator reaches a project only through its installer.
+`/feedback`; re-install each of the five projects of §"Where the stores are", start a new
+session, and run `/zikaron-document-code` once — `~/Memory`'s timing yours — since M45's
+orchestrator reaches a project only through its installer; and on the machine where a refresh was
+seen standing in for regeneration, run `experiments/m45_refresh_callers.py` after upgrading, to
+see whether it recurs.
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
-2026-10-13), and chosen from §"Owed work". **M45 landed** (2026-12-27) through PR #48 as
-`c5b1468` — a corpus's creator gives `regenerate` at `add`, status shows it, every refresh repeats
-it, and the code-knowledge orchestrator migrates its corpora once (`design/build-plan.md` §M45;
-its reviews `reviews/m45-regenerate-brief-review.md` and `-build-review.md`; the live run
-`research/m45-live-run.md`) — and PR #47 (`setup-uv` `v10.4.2`) after it as `c38927e`. After the
-release, the machine where the mistake was seen runs `experiments/m45_refresh_callers.py` to see
-whether it recurs.
-
-**Merged since M45**: PR #49 (eight pins) as `66480ed`; PR #50 (fastembed 0.10.0, measured first,
-`research/fastembed-0.10-upgrade.md`) as `20bd89b`; PR #51 (dependabot's `huggingface_hub` 2.8.0,
-amended with `research/huggingface-hub-2-upgrade.md` and a corrected cache-layout sentence) as
-`efb293e`; and PR #52, the lateness meter's own tests on a stopped clock, as `e104140` — `main`'s
-head. The coverage slowdown asked about is measured absent
-(`research/coverage-slowdown-reports-2026-12.md`, the section under its title), and that note,
-uncommitted in this checkout, ships with the release.
-
-**M46 is built and reviewed** (2026-12-27), as PR #53 from `m46-timing` (worktree
-`~/ZikaronTesting/Zikaron-m46-timing`): no test bounds elapsed time from above (operator's scope:
-*structural* — every ceiling an event, a count, a spied or injected deadline or a test-owned
-clock; nothing under `zikaron/` changed). Both lateness meters are deleted,
-`design/coding-standards.md` §4's timing rule rewritten, and `tests/test_no_elapsed_time_ceilings.py`
-guards it. Brief:
-`design/build-plan.md` §M46, its survey `research/m46-timing-ceiling-survey.md`; reviews
-`reviews/m46-timing-brief-review.md` and `-build-review.md`, each APPROVED at round 4 with every
-nit applied; the per-row mutations (`experiments/m46_mutations.py`), stall and pinned-core runs and
-run time in `research/m46-build-evidence.md`. Its prediction is checked a month after it lands
-(§"Owed work").
-
-**The `0.4.6` release is held** (operator): its worktree
-`~/ZikaronTesting/Zikaron-release-0.4.6` holds the archive move of M45's block and an uncommitted
-copy of this file, to be re-copied from this file when the release resumes, since this copy is
-the live one. Then, once `v0.4.6` is tagged, the tree moves to `0.4.7.dev0`, this
-checkout is brought to `main`, and its `.venv` re-installed (`.venv/bin/pip install -e .
---no-deps`). **This checkout is still at `dd28d6f` and runs pre-M45 code**, and so do the five
-projects on its `.venv`: M45 was built in a worktree, and its working tree holds only copies of
-M45's prose. **Git will not fast-forward it**: a fast-forward refuses a local edit even when it
-already equals the target, and an untracked file even when identical (probed). So it is brought to
-`main` by backing up its diff and untracked files under `~/ZikaronTesting/`, writing `main`'s
-version over each file `git diff origin/main` lists — each is a copy or an older version of what
-merged, nothing uncommitted is lost — and fast-forwarding; this file's live edits are then copied
-back and read. The release PR itself is built in a fresh worktree from `origin/main`.
+2026-10-13), and chosen from §"Owed work". None is chosen after M46.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and

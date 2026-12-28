@@ -3250,6 +3250,14 @@ Plan:
 
 
 ## References
+- **The `0.4.6` dependency bumps (2026-12-27)** — `research/fastembed-0.10-upgrade.md` (the same
+  texts embed at cosine ≥ 0.999999253 across fastembed 0.8.1 and 0.10.0),
+  `research/huggingface-hub-2-upgrade.md` (hub 2.8.0 reads a 1.x cache offline, fetches and
+  verifies the pinned model into an empty one, and repairs a corrupted file), and
+  `research/coverage-slowdown-reports-2026-12.md` (the reported coverage slowdown, measured absent
+  on this suite).
+- **M45's build review and live run (2026-12-27)** — `reviews/m45-regenerate-build-review.md` and
+  `research/m45-live-run.md`.
 - **M46's reviews (2026-12-27)** — `reviews/m46-timing-brief-review.md` and
   `reviews/m46-timing-build-review.md`; its survey `research/m46-timing-ceiling-survey.md` and its
   build evidence `research/m46-build-evidence.md`.
@@ -7869,6 +7877,47 @@ to `0.4.6.dev0` and that install is repeated; and on the VM, `experiments/hook_c
 a `VACUUM INTO` copy of that store — the margin was set on a 12-core host, and a VM of another
 character either returns time to every push or shows the margin short — and the size of
 `memory.db-wal` at the busiest, since a WAL restarts only when no reader is inside it.
+
+## M45 as built, and the bumps released with it (moved out of FINDINGS 2026-12-27, once it landed through PR #48 as `c5b1468`)
+
+Moved as it stood; "this file" inside it means `FINDINGS.md`. Released as `0.4.6` with M46 and
+PRs #47 and #49–#52; the worktrees of M45, the bumps and the lateness fix are removed, and this
+checkout was brought to `main` (`397b58b`) before the release, so the five projects on its
+`.venv` run that code from their next service start.
+
+**M45 landed** (2026-12-27) through PR #48 as
+`c5b1468` — a corpus's creator gives `regenerate` at `add`, status shows it, every refresh repeats
+it, and the code-knowledge orchestrator migrates its corpora once (`design/build-plan.md` §M45;
+its reviews `reviews/m45-regenerate-brief-review.md` and `-build-review.md`; the live run
+`research/m45-live-run.md`) — and PR #47 (`setup-uv` `v10.4.2`) after it as `c38927e`. After the
+release, the machine where the mistake was seen runs `experiments/m45_refresh_callers.py` to see
+whether it recurs.
+
+**Merged since M45**: PR #49 (eight pins) as `66480ed`; PR #50 (fastembed 0.10.0, measured first,
+`research/fastembed-0.10-upgrade.md`) as `20bd89b`; PR #51 (dependabot's `huggingface_hub` 2.8.0,
+amended with `research/huggingface-hub-2-upgrade.md` and a corrected cache-layout sentence) as
+`efb293e`; and PR #52, the lateness meter's own tests on a stopped clock, as `e104140`. The
+coverage slowdown asked about is measured absent
+(`research/coverage-slowdown-reports-2026-12.md`, the section under its title), and that note
+ships with the release.
+
+## M46 as built (moved out of FINDINGS 2026-12-27, once it landed through PR #53 as `397b58b`)
+
+Moved as it stood; "this file" inside it means `FINDINGS.md`. Released as `0.4.6`; its worktree
+`~/ZikaronTesting/Zikaron-m46-timing` is removed. Its prediction stays in FINDINGS' §"Owed work"
+until a month after it landed.
+
+**M46 is built and reviewed** (2026-12-27), as PR #53 from `m46-timing` (worktree
+`~/ZikaronTesting/Zikaron-m46-timing`): no test bounds elapsed time from above (operator's scope:
+*structural* — every ceiling an event, a count, a spied or injected deadline or a test-owned
+clock; nothing under `zikaron/` changed). Both lateness meters are deleted,
+`design/coding-standards.md` §4's timing rule rewritten, and `tests/test_no_elapsed_time_ceilings.py`
+guards it. Brief:
+`design/build-plan.md` §M46, its survey `research/m46-timing-ceiling-survey.md`; reviews
+`reviews/m46-timing-brief-review.md` and `-build-review.md`, each APPROVED at round 4 with every
+nit applied; the per-row mutations (`experiments/m46_mutations.py`), stall and pinned-core runs and
+run time in `research/m46-build-evidence.md`. Its prediction is checked a month after it lands
+(§"Owed work").
 
 ## The milestone recap FINDINGS carried until 2026-11-23 (moved verbatim)
 
