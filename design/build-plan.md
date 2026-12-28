@@ -10070,6 +10070,317 @@ recurrence, and its transcript is read whether or not the skill follows it.
   (`design/code-knowledge.md` §2): the refresh sentence says what a refresh does, not when to search
   a knowledge base.
 
+## M46 — Two threads of one process descheduled unequally: no test bounds elapsed time from above
+
+Normative, written by the build: **`design/coding-standards.md`** §4's paragraph beginning *"A test
+may not bound wall-clock time with a ceiling a stall of the process can cross"*, replaced by item
+1's rule, and the paragraph after it on two timers' order, whose watchdog sentence item 1 restates
+and whose closing sentence on `experiments/stall_plugin.py` item 1 rewrites;
+**`experiments/stall_plugin.py`**'s docstring — its opening restatement of the rule being
+replaced, its premise that it stalls the process as a loaded runner does, and its last sentence,
+naming `tests/loop_lateness.py`'s jitter threshold — which item 3 rewrites; and every passage the
+done-when's sweep finds. It is built on PR #52, merged as
+`e104140`, whose two files item 3 deletes; the branch is brought onto `main` before the build
+starts. **Nothing under `zikaron/` is planned to change** (the paragraph on product seams below),
+so no D-row moves, no schema version moves, the tree stays `0.4.6.dev0`, and the change needs no
+release note.
+Decisions (operator, 2026-12-27): *"Remember we talked about not making tests time dependent and
+use stuff like fake clocks etc to avoid flakes?"*; and of three scopes offered — structural, a
+virtual-time test loop, or only the ceilings measured across threads — **structural**: every
+ceiling restated as an event, a count, the deadline a wait was handed, or a clock the test owns,
+under a watchdog that catches only a hang; both lateness meters deleted; §4 rewritten.
+
+**What was found.** PR #51's macOS job failed `tests/test_loop_lateness.py`'s thread-meter test on a
+change that touched no test: over a 0.3 s sleep the meter's thread counted 0.18 s of lateness and a
+control thread beside it 0.03 s, against an allowed 0.1 s between them. §4 lets a test bound elapsed
+time from above if it subtracts the lateness `loop_lateness` or `thread_lateness` measures beside
+the wait, on the premise that a stall of the process delays every thread alike. On a loaded runner
+that premise is false — each thread is descheduled on its own — and `experiments/stall_plugin.py`,
+which stalls the process by holding the GIL, delays every thread alike and so cannot show it. PR
+#52 moved the meters' own two such tests onto a stopped clock. The survey of the rest
+(`research/m46-timing-ceiling-survey.md`, at `ea5cf4a`) found **19 ceilings that subtract a meter**
+— in three of them (its A1, A9, A18) the meter is a thread of its own and the wait runs on the
+test's, the failed test's shape; in two (A4, A19) the loop meter measures a wait in a subprocess
+or another process; in the rest the elapsed time still crosses `aiosqlite` or `to_thread` workers
+the loop meter does not see — **eight more with no meter**, bounding a difference of two
+measurements (B1), a count of loop turns in a span of real time (B2), or something implicit in a
+patched deadline, a formatted age or two timers' order (B3–B8) — and **five verdicts at exactly
+5 s** (C1–C5). **None needs a ceiling on elapsed time**: each row's claim is an event, a count, the
+deadline a wait was handed, or an ordering — the survey's last column. Where that column marks a
+half (c), a clock seam — that a wait ends *at* its budget (A2, A6, A8, A12, A14) — item 2 keeps the
+half with no seam: for A6, whose deadline the test injects, by counting its attempts in all; for
+the rest, by bracketing the instant of the deadline the wait was handed between two of the test's
+own readings.
+
+**The mechanism.** A stall can lengthen an interval, reorder two timers, and change how many times
+something happened within a span of real time. It cannot reorder an event the test waits for,
+change a count of what the test drives — attempts, runs, reads — or change which deadline an object
+was given. So a verdict rests on one of those. Real time appears in a test only where a stall can
+do no harm: as a lower bound, which a stall only lengthens; as a short real budget the code under
+test waits out, whose expiry is itself the event the test waits for and inside which nothing else
+has to happen; as an age read back, on a watchdog's terms; or as a watchdog that catches a hang.
+**The test makes the wrong behavior hang rather than run slow**: the lock a refusing call must not
+wait for is released only after the call answers, a budget the call must not wait out is set long,
+and a peer that must be given up on never answers. Then a correct version answers, a wrong one is
+caught by the watchdog, and no margin between the two is anyone's guess.
+
+**A watchdog is whatever can end the hang it watches.** Around an awaited wait, an `asyncio`
+timeout. Where the loop itself or a synchronous test is what blocks, the blocking call's own
+timeout — a `threading.Event.wait(timeout)` whose return says whether it was released or timed
+out. Where the code under test spins on a double or a clock the test owns, the double: it fails
+the test when consulted past its end, since nothing can interrupt a loop spinning on it. And
+where the wrong behavior's wait ends by itself, an assert on elapsed time of at least 5 s and at
+most half that wait. A watchdog is at least 5 s. A wait made long on purpose is at least twice
+the watchdog, and finite wherever the watchdog cannot cancel it — SQLite's busy handler on an
+`aiosqlite` worker, which a cancelled `wait_for` leaves blocked, with `in_one_transaction`'s and
+`record_search`'s `finally` queued behind it — so a wrong version costs seconds and never reaches
+`check.sh`'s `timeout 600`, which names no test.
+
+**The three product seams the scope named are not needed.** The structural scope as offered added
+a `deadline=` on `service/lifecycle._poll_until_reachable`, a `now=` on
+`InFlightRequest.age`/`describe` and a clock in `hook/rpc.time_out_at`. Each of those modules does
+`import time` and calls `time.monotonic()`, `time.sleep()` or `time.time()` through that name, and
+each test that needs them is synchronous, so a test substitutes the name the module under test
+looks up — `monkeypatch.setattr(lifecycle, "time", clock)` — with an object exposing the functions
+that module calls. That reaches that module alone, where `tests/test_hook_push.py`'s existing
+pattern, `monkeypatch.setattr(time, "monotonic", …)`, reaches every thread in the process. The
+build adds a seam to product code only for a row this cannot reach, and says which and why.
+
+### What ships
+
+1. **`design/coding-standards.md` §4's timing rule, rewritten.** Its substance: **a test does not
+   bound elapsed wall-clock time from above.** A verdict rests on what a stall cannot move — an
+   event the test waits for, a count of what the test drives (never of how many things happened in
+   a span of real time), the deadline or budget a wait was handed (injected, or seen by a spy), or
+   a clock the test owns, stopped or stepped by hand and substituted for the name the code under
+   test looks up. Real time appears only in the four places the mechanism paragraph names — a lower
+   bound, including a window in which something must not happen, which bounds from below when it
+   does; a short real budget whose expiry is the event and inside which nothing else has to happen;
+   an age read back, bounded at least 5 s above what a correct version reads and, where the claim
+   is a renewal, at most half the aging; and a watchdog, defined as that paragraph defines it. Two
+   timers' order stays forbidden as it is. The rule says why the subtracting form is withdrawn —
+   threads are descheduled unequally, which a meter on one thread cannot see on another — and that
+   `experiments/stall_plugin.py` checks the rule's remaining exposure, a stall of the whole
+   process, and not that one. Item 4 is named as its guard. The wording is settled in the build and
+   reviewed there; this item fixes what it says.
+2. **Every row of the survey converted**, in its tests' own files, by its claim's form. The survey
+   names the product line each row bounds; the build reads each test before converting it, and a
+   row whose form below turns out wrong is converted by the form its claim does take, recorded in
+   the review.
+
+   **The bracket**, used below wherever a wait must end at its budget: a spy records the `Deadline`
+   the wait was handed, and the test asserts `started + budget <= handed.at <= seen_at + budget`,
+   `started` read before the request and `seen_at` when the spy sees it. `Deadline.budget()` reads
+   the clock once, between the two, so both halves hold exactly for a correct version under any
+   stall (`tests/test_event_writer.py:403` already asserts the lower half), and a wait handed a
+   later or a stacked deadline fails the upper one. That the wait then ends at the deadline it was
+   handed is the event the row already waits for.
+   - **Refuses at once rather than waiting out a budget** — A5, A10, A11, A15: the hold the wrong
+     version would wait for is released only after the answer, and the budget or `busy_timeout` it
+     would wait out is set to at least twice the watchdog — finite, since for A10 the wait is
+     SQLite's busy handler, which the watchdog cannot cancel (for A11 a reader at
+     `busy_timeout = 0`, so a write-lock request fails at once). The verdict is the answer; the
+     watchdog catches a waiter. A17's ceiling simply goes: its wrong version ends
+     `database is locked`, which its `pytest.raises(IndexerBusyError)` already rejects.
+   - **Refuses at its budget rather than waiting for the hold** — A8, A14: the budget stays short
+     and real, since its expiry is the correct answer (`holders.py:96`, `pool.py:73-80`); the hold
+     is released only after the answer, as both tests already do; the request is awaited under a
+     watchdog, which A14 lacks today, so a version that waits for the hold deadlocks into it; and
+     the verdict is the `store_busy` answer, the lower bound that stays, and the bracket.
+   - **One deadline shared by every wait** — A2, A12, A13, B1: a spy records the `Deadline` each
+     wait was handed, and the verdict is that they are one object, or for A2 that the batch begun
+     after `close()` was handed the writer's closing deadline (`contention_fixtures.py`'s
+     `event_batches` spy receives the options and can record them); A2's and A12's deadline is
+     also bracketed. For A2 the bracket is on `writer._closing.at`, and its second reading is
+     taken once `close()` has run to its first `await` — started as a task and given one turn of
+     the loop — since the spy sees the batch behind only a budget later, where the upper half
+     would pass a budget stamped at that batch; `close()` stamps before it first awaits, so both
+     halves hold exactly for a correct version, and A2's mutations are the late stamp and the
+     fresh deadline. A12 keeps its event-based withdrawal. A13's budget is made long, and its pins
+     are released when the spy sees the lease wait and the writer when it sees the write, where
+     today both are timers set before the request; the request then answers a result under the
+     watchdog, so nothing has to expire. B1 keeps its short budget, whose expiry is both writers'
+     answer; its `release_after` goes, and the hold ends after them.
+   - **Ends at the deadline it was given** — A1, A3, A6, A16:
+     - A1: `lifecycle`'s clock, stepped by its own `sleep`, with the polls counted; the clock fails
+       the test when read or slept past the deadline plus a few steps, the watchdog for a poll that
+       ignores it.
+     - A3: a `HashBudget` whose first reading is open and whose second is zero —
+       `source_hash.py:246` reads it on entry and `_on_a_daemon_thread` (`:133`) for its timeout —
+       so the check is running when it is abandoned; the hung check is released only after the
+       answer, and the verdict is that the answer came while it was still held. (A budget that has
+       already passed never starts the check, and `UNVERIFIABLE` is also what a waited-for check
+       that then raised yields, so neither alone tells abandoned from waited-for.)
+     - A6: a `Deadline` subclass that passes after N refusals, and the verdict is exactly N
+       attempts in all — the test made that deadline, so the count is the whole verdict, and a poll
+       that never consults it makes more.
+     - A16: no held lock, and the margin and the deadline both made long — `DEADLINE_MARGIN_MS`
+       60 s, `deadline_at_ms` 30 s ahead, `BUSY_TIMEOUT_MS` raised as
+       `test_an_ample_deadline_behaves_as_a_push_always_has` raises it so the bounds check admits
+       the deadline. A correct version answers `deadline_passed` before the model is asked
+       (`ctx.encoder.embedded` unchanged); one that ignores the margin is 30 s inside its deadline
+       and answers a result. With the writer held, as today, a version that ignored the margin
+       would be withdrawn at the raw deadline with the same answer, a fraction of a second later.
+       The held-writer answer itself stays asserted at `tests/test_event_writer.py:246-258`, so
+       the hold is dropped here rather than moved.
+   - **A freed lock is taken within a few polls** — A7: both verdicts — the attempt after the
+     release succeeds, the release made on the k-th refused `BEGIN` seen by a spy, and every pause
+     handed to `asyncio.sleep` between attempts is at most a literal 0.025 s, not one read from the
+     constant the test exists to hold down.
+   - **Re-arms before every read** — A9, A18: a socket double whose `recv` steps a clock substituted
+     for `rpc`'s (and `connect`'s) `time`, so the verdict is the timeout set before each read and
+     that no read follows the deadline's passing; the double fails the test on a read past it.
+   - **Runs once** — A4: the fake git counts its runs, and the verdict is one.
+   - **The loop stays free** — B2, B8, and C1's test: the hung check waits on a `threading.Event`
+     the test sets only after the search has answered, with a timeout of at least twice C1's 5 s.
+     While it is blocked, a task on the loop (B2) or the other request (B8) completes, awaited under
+     a watchdog. The verdicts are that it completed before the release, and that the check's own
+     wait ended by release and not by its timeout — that return value is the only detector of a
+     blocked loop, since a check run on the loop stops every timer on it.
+   - **A clock the test owns** — B3, B4, B5, B6: `push`'s, `rpc`'s and `connect`'s clock stopped
+     as `tests/test_hook_push.py` already stops it, through each module's own name rather than the
+     global; `context`'s for the age `describe` prints.
+   - **An event in place of a sleep** — B7: the model load waits on an event released after the
+     probe answers.
+   - **A ceiling another row already holds** — A19: the wait is in a spawned service, out of the
+     test process's reach, so its ceiling is deleted; what it caught, a poll that does not notice
+     the lock freed, is A7's, in-process. The lock is held before the request, as today, and
+     released 1 s plus a margin after the request is started, where today that count starts before
+     it; `elapsed > 1.0` then holds for a correct version under any stall, since the write cannot
+     finish before the release. The lower bound and the success stay. The release must still reach
+     the spawned service inside its real 5 s budget, which the test cannot lengthen, so this row
+     keeps a margin of about 3.5 s where a watchdog asks 5; a failure of it in the month's record
+     is read as that known exposure.
+   - **Already watchdogs, or already asserted** — C1, C2 and C4 meet the watchdog form as they
+     stand (5 s, against a wrong behavior that waits 10 s, 20 s and 10 s) and stay. C3's ceiling
+     goes, since a give-up drops the row its `(row,) = _rows(...)` already requires — but only if
+     the row is attempted under the lock, which a 0.2 s timer started before the build releases —
+     the two timers' order §4's second paragraph forbids. C3's mutation shows whether it is, and if
+     it is not red every time, the lock is released on the row write's first refused attempt
+     instead. C5's bound is raised to half the 600 s the test aged the stamp by —
+     `time.time() - lock.stat().st_mtime < 300.0` — as `tests/test_service_context.py` bounds a
+     refreshed reading aged 1000 s at 100: a reading taken before `still_here()` would not do,
+     since the kernel stamps `os.utime(fd)` from its coarse clock and the reading can be later than
+     the stamp.
+   - **Two waits made watchdog-sized** — `tests/test_event_writer.py:721` and `:724` pass `1.0` to
+     `wait_for`; the survey argues that timer cannot fire first, and raising both to the watchdog
+     removes the need for the argument.
+3. **Both lateness meters deleted** — `tests/loop_lateness.py` and `tests/test_loop_lateness.py` —
+   since no test uses them once item 2 lands. `experiments/stall_plugin.py`'s docstring then says
+   what the plugin stalls — the whole process, every thread alike, by holding the GIL — that a
+   loaded runner does not stall threads alike, and that it checks item 1's remaining exposure, in
+   place of its opening restatement of the rule being replaced, its premise that it stalls the
+   process *"the way a loaded runner or a collection pause does"*, and its sentence naming the
+   meter's jitter threshold.
+4. **A guard**, `tests/test_no_elapsed_time_ceilings.py`: it parses every `.py` file under
+   `tests/` and fails on an `assert` that bounds an elapsed time from above, each pair of a chained
+   comparison judged on its own (C2's `0.25 < elapsed < 5` is two pairs). A **clock reading** is a
+   call to `monotonic`, `perf_counter` or `time`, or to their `_ns` forms, with no arguments, on
+   any object, or a name bound in the same function to one. An expression is an **elapsed time**
+   when it is a clock reading minus anything but a numeric literal or a name bound to one — a
+   reading less a number is an instant moved into the past, as `long_ago = time.time() - 600.0`
+   is, and a lower bound on such an instant is what item 1 allows; a name bound in the same
+   function to an elapsed time; or an elapsed time plus, minus, times or divided by anything. A
+   pair is flagged when its bounded side — left of `<` or `<=`, right of `>` or `>=` — is an
+   elapsed time, or is a clock reading compared against a reading plus a number. **The bound
+   passes as a watchdog** when it is a numeric literal of at least 5, a module-level name bound to
+   one, or a reading plus either — or a name bound to that. The
+   predicate is a function the guard's own file tests against inline source, each flagged shape and
+   each exempt one, as `tests/test_harness_tier_guard.py` tests the hook it guards. Measured on the
+   tree at `ea5cf4a` with a prototype of that predicate, which the guard supersedes: 27 asserts
+   match before the exemption, which passes six (two 30 s watchdogs, and C1, C2, C4 and C5), and
+   21 after it — the 19 metered rows, C3, whose bound is computed, and `test_loop_lateness.py`'s
+   lower bound written the other way round, which item 3 deletes. C5 matches because it is a reading
+   minus a stamp, so an age bounded under 5 s is held as item 1 requires; ages read through a call
+   or an attribute (`tracker.idle_for()`, `status.uptime_seconds`) and counts on a double built from
+   a reading do not, since nothing in them is a reading minus anything. The counts hold with the
+   exception for a reading less a number, which moves no flagged site: A7's `late` keeps its inner
+   `reading - started`. **What it cannot see**, said in its docstring: a bound implicit in a
+   patched deadline, a formatted age or two timers' order (B3–B8); a count taken over a span of
+   real time (B2); an elapsed time a helper or a nested coroutine returns (B1's readings come back
+   through `gather` and `sorted`); a timeout argument under 5 s; a scaled value, whose bound reads
+   as seconds (`elapsed_ms < 500`); and a bound outside an `assert`, such as a polling helper's
+   `if time.monotonic() > deadline: pytest.fail(…)`
+   (`tests/test_service_diagnostics_integration.py:38-46`).
+   Item 2 converts the first three, its last bullet the fourth, and item 1's rule governs every
+   one.
+
+### Invariants and properties to cover
+
+- **The guard is red on a ceiling**: re-adding one of today's metered ceilings, and one whose
+  bound is computed (C3's `elapsed < ddl.BUSY_TIMEOUT_MS / MS_PER_SECOND`), makes it fail, and each
+  watchdog shape in its exemption passes — checked by running the mutation, not by describing it.
+- **Each converted test fails against the behavior it rules out.** One mutation of the product per
+  converted row — waits instead of refusing, hands a wait a fresh or a stacked deadline, keeps
+  reading past its deadline, runs git twice, blocks the loop, ignores the margin — turns that row's
+  test red, at the watchdog where the wrong behavior is a hang. A row whose ceiling is deleted as
+  redundant (C3, A17, A19) gets one too, showing that the assertion said to cover it does. Each is
+  named in the review with its result: a form groups rows by shape, not by mechanism, so a mutation
+  run on one row says nothing of another, and a conversion removes the one assertion that told fast
+  from slow, which is the edit most likely to leave a test that cannot fail.
+- **No verdict moves under a stall**: the converted files, fifteen runs each under
+  `PYTHONPATH=experiments … -p stall_plugin --stall 0.75 --every 1.0`, pass every time — fifteen
+  being the count at which the plugin's docstring saw failures of one and two, there at
+  `--stall 0.3 --every 0.4`. And, since the plugin stalls every thread alike and cannot reproduce
+  the failure that started this, the converted files pass three runs pinned to one core beside two
+  CPU-bound processes on that core (`taskset -c 0`), the count recorded beside the result. A test
+  this milestone did not convert that fails in either is read: if its verdict rests on elapsed time
+  bounded from above, the survey missed a row and it is converted here; otherwise it is recorded
+  with its cause, entered in `FINDINGS.md` §"Owed work", and does not hold the milestone.
+
+### Done when
+
+- Every row of the survey's tables A and B, and C3 and C5, is converted by item 2 or deleted with
+  its reason, and its test reads its claim as the survey states it or as the review records it
+  restated.
+- Items 1, 3 and 4 have landed; the guard passes with no allowlist, and its predicate run with the
+  exemption off on the converted tree is reported in the review.
+- Every passage in `design/`, `CLAUDE.md`, `zikaron/`, `tests/` and `experiments/stall_plugin.py`
+  that names a lateness meter, the subtracting form, or a ceiling this milestone removed says what
+  is true after it — among them `tests/test_knowledge_linked_search.py`'s and
+  `tests/test_knowledge_source_hash.py`'s comments that C1's and C2's ceilings are *"not corrected
+  for lateness"*, and docstrings whose subject is a removed ceiling, such as
+  `tests/test_knowledge_counters.py`'s note that *"a version that waited the full five seconds
+  passed every other assertion here"*.
+- The mutations and stall runs above are recorded in the build review.
+- `./check.sh` passes; the matrix by the pull request.
+- The suite's own run time is reported before and after (`check.sh`'s pytest line), since a
+  conversion that waits a real budget where it waited a fraction of one is a cost to every gate.
+
+### How we will know it worked
+
+**The prediction**: no CI job fails on a timing verdict once this lands. The record is every run
+of `check.yml` created in the following month, **every attempt of it**, since a re-run keeps its
+id and takes its last attempt's conclusion and re-running is the ordinary answer to a flake:
+`gh api -X GET repos/nathan-shapiro/Zikaron/actions/workflows/check.yml/runs -f created='<window>'
+-f per_page=100 --paginate` lists each run with its `run_attempt`, and
+`…/actions/runs/<id>/attempts/<n>/jobs` each attempt's jobs, whose failed logs are read. One whose
+verdict rested on elapsed time — a watchdog firing on a correct version counts — is a recurrence
+and refutes the change. **The base rate** is low: of the 56 runs created from 2026-10-27 to
+2026-12-28 in UTC, five ended failed — run 40891600850 on a timing verdict (B1's test), one on
+pytest 9.2.0's output capture, one on the instruction-marker race PR #46 fixed, and two whose
+macOS job never got a runner — and four were re-run, whose earlier attempts add one timing
+failure (PR #51's second macOS attempt, the meter's own test), one more of the marker race, and
+six jobs that never got a runner. Two timing failures in two months is about one a month,
+at which a clean month happens a third of the time with nothing fixed, so it confirms little; the
+direct evidence is the mutations, the guard and the stall runs. The check has an owner: on
+landing, `FINDINGS.md` §"Owed work" gains an entry dated a month later to run the query and read
+the failures.
+
+### Scope fence
+
+- **No virtual-time event loop** (operator: structural), and so no clock seam in `Deadline`.
+- **No product seam** unless a row cannot be reached by substituting a module's `time`; one that is
+  added is named in the review with the row that needed it.
+- **Not** the survey's excluded rows: checks that something did not happen, watchdogs of 5 s or
+  more, and the two-timer orders it judged safe or likely safe.
+- **Not** `tests/test_hook_push.py`'s global `time.monotonic` patches outside B3–B5, which bound
+  nothing.
+- **Not** `experiments/stall_plugin.py`'s mechanism: it cannot deschedule one thread, and nothing
+  in this milestone needs it to.
+- **Not** `experiments/` or `spikes/`, beyond the docstring item 3 names and the harness the
+  per-row mutations are run with, `experiments/m46_mutations.py`.
+
 ## Standing notes for whoever picks this up
 
 - **`shard_count` is flagged as possibly unnecessary** — a persisted count an invariant then polices, derivable

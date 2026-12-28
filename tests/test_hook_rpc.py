@@ -11,10 +11,12 @@ import json
 import socket
 import threading
 import time
+from typing import cast
 
 import pytest
 
-from tests.loop_lateness import thread_lateness
+from tests.clock_doubles import DribblingSocket, SteppedClock
+from zikaron.hook import rpc
 from zikaron.hook.envelope import HookEnvelope
 from zikaron.hook.rpc import (
     HookDeadline,
@@ -267,39 +269,30 @@ def test_raises_connection_error_when_the_socket_closes_before_a_full_line() -> 
         server.close()
 
 
-def test_an_answer_arriving_in_pieces_cannot_outrun_the_deadline() -> None:
+def test_an_answer_arriving_in_pieces_cannot_outrun_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A socket timeout bounds one call, not the exchange: a peer sending a byte at a time, each
     well inside the timeout, would hold a timeout that is set once open for as long as it kept
-    sending. This one sends for 3 s, so a deadline that is not re-armed shows as the full 3 s."""
-    client, server = socket.socketpair()
-    stop = threading.Event()
+    sending. So the timeout is re-armed from the deadline before every read.
 
-    def _dribble() -> None:
-        server.recv(65536)
-        until = time.monotonic() + 3.0
-        while time.monotonic() < until and not stop.wait(0.05):
-            server.sendall(b" ")
-
-    thread = threading.Thread(target=_dribble)
-    thread.start()
-    try:
-        with thread_lateness() as lateness:
-            started = time.monotonic()
-            with pytest.raises(TimeoutError):
-                surface_once(
-                    client,
-                    prompt="p",
-                    limit=5,
-                    envelope=_ENVELOPE,
-                    deadline=HookDeadline(at_ms=_DEADLINE, by=started + 0.3),
-                )
-            elapsed = time.monotonic() - started
-        assert elapsed - lateness.seconds < 2.0, (elapsed, lateness)
-    finally:
-        stop.set()
-        thread.join(timeout=5.0)
-        client.close()
-        server.close()
+    `rpc`'s clock is the test's, and each byte the peer sends takes a quarter of the one second
+    the exchange is given: the timeout set before each read is what is left, and the exchange ends
+    at the deadline after four reads. One that did not re-arm would read past the deadline, where
+    the clock fails the test."""
+    clock = SteppedClock(limit=1.0)
+    monkeypatch.setattr(rpc, "time", clock)
+    peer = DribblingSocket(clock, step=0.25)
+    with pytest.raises(TimeoutError):
+        surface_once(
+            cast(socket.socket, peer),
+            prompt="p",
+            limit=5,
+            envelope=_ENVELOPE,
+            deadline=HookDeadline(at_ms=_DEADLINE, by=1.0),
+        )
+    assert peer.timeouts == [1.0, 1.0, 0.75, 0.5, 0.25], "the send's, then one before each read"
+    assert peer.reads == 4
 
 
 def test_a_deadline_already_past_times_out_without_sending() -> None:

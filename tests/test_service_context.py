@@ -3,6 +3,10 @@ lifecycle and the wedge diagnostics read."""
 
 import time
 
+import pytest
+
+from tests.clock_doubles import SteppedClock
+from zikaron.service import context
 from zikaron.service.context import ActivityTracker
 
 
@@ -35,13 +39,17 @@ def test_requests_are_listed_oldest_first() -> None:
     assert tracker.requests() == (older, newer)
 
 
-def test_a_request_is_described_by_method_session_and_age() -> None:
+def test_a_request_is_described_by_method_session_and_age(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The session is `unresolved` until the envelope resolves, which is how a request wedged before
-    that is reported."""
+    that is reported. `context`'s clock is stopped, so the age is exactly what the test moved its
+    start by, however long the test itself takes."""
+    monkeypatch.setattr(context, "time", SteppedClock())
     tracker = ActivityTracker(last_activity=time.monotonic())
     request = tracker.begin_request("memory_remember")
     request.started -= 42
-    assert request.describe().startswith("method=memory_remember session=unresolved age=42.")
+    assert request.describe().startswith("method=memory_remember session=unresolved age=42.0s")
     request.session_id = "s1"
     assert "session=s1 " in request.describe()
 

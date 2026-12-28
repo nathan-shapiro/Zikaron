@@ -10,11 +10,12 @@ import threading
 import time
 import unittest.mock
 from pathlib import Path
+from typing import cast
 
 import pytest
 
-from tests.loop_lateness import thread_lateness
-from zikaron.hook import connect
+from tests.clock_doubles import DribblingSocket, SteppedClock
+from zikaron.hook import connect, rpc
 from zikaron.hook.connect import (
     Health,
     HookTransportError,
@@ -74,33 +75,21 @@ def test_a_health_answer_arriving_in_pieces_cannot_outrun_its_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The whole exchange gets `_CONNECT_TIMEOUT_SECONDS`, not each read, so how far a connect can
-    run past a push's deadline is bounded. This peer sends a byte at a time for 1.5 s and then
-    closes; a timeout set per read would wait for the close and raise something else."""
-    monkeypatch.setattr(connect, "_CONNECT_TIMEOUT_SECONDS", 0.3)
-    client, server = _connected_pair()
-    stop = threading.Event()
+    run past a push's deadline is bounded.
 
-    def _dribble() -> None:
-        server.recv(4096)
-        until = time.monotonic() + 1.5
-        while time.monotonic() < until and not stop.wait(0.05):
-            server.sendall(b" ")
-        server.close()
-
-    thread = threading.Thread(target=_dribble)
-    thread.start()
-    try:
-        with thread_lateness() as lateness:
-            started = time.monotonic()
-            with pytest.raises(TimeoutError):
-                _health(client)
-            elapsed = time.monotonic() - started
-        bound = 2 * connect._CONNECT_TIMEOUT_SECONDS
-        assert elapsed - lateness.seconds < bound, (elapsed, lateness)
-    finally:
-        stop.set()
-        thread.join(timeout=5.0)
-        client.close()
+    `connect`'s clock and `rpc`'s are one clock the test owns, and each byte the peer sends takes a
+    quarter of the one second the exchange is given: the timeout set before each read is what is
+    left, and the exchange ends at its deadline after four reads. A timeout set per read would let
+    the peer go on, and read past the deadline, where the clock fails the test."""
+    monkeypatch.setattr(connect, "_CONNECT_TIMEOUT_SECONDS", 1.0)
+    clock = SteppedClock(limit=1.0)
+    monkeypatch.setattr(connect, "time", clock)
+    monkeypatch.setattr(rpc, "time", clock)
+    peer = DribblingSocket(clock, step=0.25)
+    with pytest.raises(TimeoutError):
+        _health(cast(socket.socket, peer))
+    assert peer.timeouts == [1.0, 1.0, 0.75, 0.5, 0.25], "the send's, then one before each read"
+    assert peer.reads == 4
 
 
 class TestHealthReadsWhetherTheServiceIsStillStarting:

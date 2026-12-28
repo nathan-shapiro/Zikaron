@@ -196,34 +196,48 @@ tests that make the design enforceable rather than aspirational; they are also w
 refactor confidently. If an invariant is genuinely untestable, say so in the test file and explain why —
 do not silently skip it.
 
-**A test may not bound wall-clock time with a ceiling a stall of the process can cross.** A loaded
-runner or a collection pause delays everything in the process at once, so an absolute ceiling on how
-long a request took is a verdict the machine can flip; one did, on `main`'s CI. A ceiling therefore
-takes one of three forms: it subtracts the lateness measured beside the request — `loop_lateness`
-or, for code with no event loop, `thread_lateness`, both in `tests/loop_lateness.py`, entered where
-the timing starts and left where it ends, since a stall outside the timed region is subtracted from
-it all the same — which is sound only where the wait under test runs off the loop or releases the
-GIL (a thread, a subprocess, an awaited timer), since a wait that blocks the loop is counted as
-lateness and a ceiling that subtracts it cannot see it; it bounds a difference between two
-measurements taken under one stall; or, where it only has to tell a fast path from a wait, it is a
-watchdog far below a wait made long on purpose — a budget of tens of seconds, a timeout of ten. A
-lower bound on elapsed time needs none of this, since a stall only lengthens what it bounds; a lower
-bound on how often the loop turned is a ceiling on its blockage, which a stall crosses, so it needs
-a margin a stall cannot eat.
+**A test does not bound elapsed wall-clock time from above.** A loaded runner delays the process,
+and does not delay its threads alike — measured on CI, two threads of one process were counted
+0.18 s and 0.03 s late over one 0.3 s sleep — so a ceiling on how long something took is a verdict
+the machine can flip, and lateness measured on one thread cannot be subtracted from a wait on
+another. A verdict rests instead on what a stall cannot move: an event the test waits for; a count
+of what the test drives — attempts, runs, reads — never of how many things happened in a span of
+real time; the deadline or budget a wait was handed, injected or seen by a spy
+(`contention_fixtures.handed_deadlines`), its instant bracketed where it matters between two of the
+test's own readings; or a clock the test owns, stopped or stepped by hand and substituted for the
+`time` name the module under test looks up (`tests/clock_doubles.py`). Real time appears in four
+places only: a lower bound, which a stall only lengthens — a window in which something must not
+happen is one; a short real budget whose expiry is itself the answer, inside which nothing else has
+to happen; an age read back, bounded at least 5 s above what a correct version reads and, for a
+renewal, at most half the aging; and a watchdog. **The test makes the wrong behavior hang rather
+than run slow**: the hold a refusing call must not wait for is released only after it answers, and
+a budget it must not wait out is set long, so a correct version answers and a wrong one is caught,
+with no margin between them to guess. A watchdog is whatever can end the hang it watches — an
+`asyncio` timeout around an awaited wait; the blocking call's own timeout where the loop or a
+synchronous test blocks; the double or clock the code would spin on, which fails the test when
+consulted past its end; or, where the wrong behavior's wait ends by itself, an assert on elapsed
+time of at least 5 s and at most half that wait. A watchdog is at least 5 s, and a wait made long on
+purpose at least twice it, and finite where the watchdog cannot cancel it — SQLite's busy handler
+on an `aiosqlite` worker, which a cancelled `wait_for` leaves blocked — so a wrong version costs
+seconds, not `check.sh`'s `timeout 600`, which names no test. `tests/test_no_elapsed_time_ceilings.py`
+holds the rule wherever an `assert` states the bound; its docstring names what it cannot see, which
+this rule governs all the same.
 
 **Nor may a verdict rest on two timers' order** — a count of polls in a fixed sleep, a lock
 released by a timer set before the request it must still block, whether by `call_later` or a
 `threading.Timer` — since a stall makes both due at once and either may run first. Drive the one
-from the other, or wait for the event itself under a watchdog. A watchdog that catches only a hang
-is not this rule's concern once it is five seconds or more, over ten times the 0.3 s stall that
-failed `main`'s CI run 40891600850. Both rules reach a ceiling the test inherits from the code under
-test as well as one it writes: a timeout the code sets on an exchange the test is not about is
-lengthened by the test — as `conftest.generous_hook_deadlines` lengthens the hook's for every test
-whose hook connects to a live peer in this process, and `_generous_service_connect_timeout` beside
-it, autouse, lengthens `lifecycle`'s for every test — and a test whose premise is the real value,
-whether it tests the timeout or what the code does after it, sets the value it means.
-`experiments/stall_plugin.py` runs any test under stalls of the process, at a random phase per
-test, and is how a new timing test is checked against both rules.
+from the other, or wait for the event itself under a watchdog, as the paragraph above defines one;
+its five seconds are over ten times the 0.3 s stall that failed `main`'s CI run 40891600850. Both
+rules reach a ceiling the test inherits from the code under test as well as one it writes: a
+timeout the code sets on an exchange the test is not about is lengthened by the test — as
+`conftest.generous_hook_deadlines` lengthens the hook's for every test whose hook connects to a
+live peer in this process, and `_generous_service_connect_timeout` beside it, autouse, lengthens
+`lifecycle`'s for every test — and a test whose premise is the real value, whether it tests the
+timeout or what the code does after it, sets the value it means.
+`experiments/stall_plugin.py` stalls the whole process — every thread alike, by holding the GIL — at
+a random phase per test, and so checks a test against what remains of both rules' exposure; it
+cannot deschedule one thread apart from another, which is what the first rule exists for, so a
+test it passes has not shown that.
 
 **A `call` row commits after its call has answered, so a test that reads `event`, writes the store
 or takes its write lock straight after a dispatched call settles the event writer first**, with

@@ -22,20 +22,19 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import time
 from contextlib import closing
 from pathlib import Path
 
 import aiosqlite
 import pytest
 
+from tests.contention_fixtures import WATCHDOG_SECONDS
 from tests.fake_encoder import FakeEncoder
 from tests.knowledge_fixtures import build_settings, config_for, corpus_root, write_meta
 from zikaron.core.clock import timestamp
 from zikaron.core.errors import ErrorCode, ZikaronError
 from zikaron.core.events import (
     BUILD_FAILED_WIRE_NAME,
-    MS_PER_SECOND,
     ClientKind,
     EventKind,
 )
@@ -48,7 +47,7 @@ from zikaron.core.knowledge.errors import (
     UnknownKnowledgeBaseError,
 )
 from zikaron.core.knowledge.meta import GitMode
-from zikaron.core.store import ddl
+from zikaron.core.store import ddl, transactions
 from zikaron.core.store.connection import open_connection
 from zikaron.core.store.embedder import FakeEmbedder
 from zikaron.core.store.store import Store
@@ -480,41 +479,67 @@ class TestWhatTheRowMayNotCost:
         assert _rows(project) == []
 
     def test_a_row_attempted_under_a_held_lock_lands_once_the_lock_releases(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """**A build waits where the access log refuses to, and the asymmetry is the point.** `call`
         declines because a caller is holding a response; a build has just spent minutes and that row
         is the only record of them, so it polls for the write lock for the primitive's whole budget,
-        `ddl.BUSY_TIMEOUT_MS`."""
+        `ddl.BUSY_TIMEOUT_MS`. A build that gave up instead would drop the row, which the one row
+        below requires.
+
+        Another connection takes the lock as the row's write begins and releases it once that write
+        has been refused it, so the row is attempted under the lock and nothing the build did
+        before it is."""
         project = _project(tmp_path)
-        started = time.perf_counter()
-        asyncio.run(_build_against_a_briefly_held_lock(project))
-        elapsed = time.perf_counter() - started
+        asyncio.run(_build_whose_row_meets_a_held_lock(project, monkeypatch))
         (row,) = _rows(project)
         assert row["ok"] is True
-        assert elapsed < ddl.BUSY_TIMEOUT_MS / MS_PER_SECOND, (
-            f"it gave up rather than waiting: {elapsed:.3f}s"
-        )
 
 
-async def _build_against_a_briefly_held_lock(project: Path) -> None:
-    """Hold `memory.db`'s write lock, release it while the build runs, and let the row land."""
+async def _build_whose_row_meets_a_held_lock(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Take `memory.db`'s write lock from another connection as the build's row write begins,
+    release it once that write has been refused it, and let the row land."""
+    refused = asyncio.Event()
+    writing_the_row = False
+    released: list[asyncio.Task[None]] = []
+    real_write = transactions.in_one_transaction
+    real_is_contention = transactions.is_contention
+
     async with scope.open_store(project) as store:
         holder, _inode = await open_connection(
             store.directory / "memory.db", pragmas=ddl.PRAGMAS, existing_only=True
         )
-        try:
+
+        async def the_row_write(*args: object, **options: object) -> object:
+            nonlocal writing_the_row
             await holder.execute("BEGIN IMMEDIATE")
             await holder.execute("INSERT INTO meta (key, value) VALUES ('held', '1')")
-            releasing = asyncio.create_task(_release_after(holder, 0.2))
+            released.append(asyncio.create_task(_release_once(refused, holder)))
+            writing_the_row = True
+            try:
+                return await real_write(*args, **options)  # type: ignore[arg-type]
+            finally:
+                writing_the_row = False
+
+        def counted(error: aiosqlite.Error) -> bool:
+            if writing_the_row:
+                refused.set()
+            return real_is_contention(error)
+
+        monkeypatch.setattr(build_log, "in_one_transaction", the_row_write)
+        monkeypatch.setattr(transactions, "is_contention", counted)
+        try:
             await indexer_main.build(store, name="docs")
+            (releasing,) = released
             await releasing
         finally:
             await holder.close()
 
 
-async def _release_after(holder: aiosqlite.Connection, seconds: float) -> None:
-    await asyncio.sleep(seconds)
+async def _release_once(refused: asyncio.Event, holder: aiosqlite.Connection) -> None:
+    await asyncio.wait_for(refused.wait(), WATCHDOG_SECONDS)
     await holder.rollback()
 
 

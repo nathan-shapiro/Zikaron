@@ -7,7 +7,6 @@ while the code is the contract SQLite publishes.
 """
 
 import sqlite3
-import time
 import uuid
 from pathlib import Path
 
@@ -15,7 +14,6 @@ import aiosqlite
 import pytest
 
 from tests.knowledge_fixtures import open_store
-from tests.loop_lateness import loop_lateness
 from zikaron.core.knowledge import registry
 from zikaron.core.knowledge.errors import (
     DuplicateNameError,
@@ -236,7 +234,9 @@ class TestWhatEnsuringTheTableCosts:
 
         Asserted through a held lock rather than by counting statements, because "takes no write
         lock" is the claim `schema.md` rests on and a statement count would not notice the day
-        SQLite changes its mind about a no-op. On a connection like a read-pool one, deferred.
+        SQLite changes its mind about a no-op. On a connection like a read-pool one, deferred, at
+        `busy_timeout = 0`: a write lock asked for under the held one is refused at once, so the
+        verdict is that the read raises nothing, rather than how long it took.
         """
         async with open_store(tmp_path) as (store_dir, db):
             await registry.ensure(db)
@@ -247,20 +247,14 @@ class TestWhatEnsuringTheTableCosts:
                 store_dir / "memory.db", pragmas=ddl.PRAGMAS, existing_only=True
             )
             try:
+                await reader.execute("PRAGMA busy_timeout = 0")
                 await holder.execute("BEGIN IMMEDIATE")
                 await holder.execute("INSERT INTO meta (key, value) VALUES ('held', '1')")
-                async with loop_lateness() as lateness:
-                    started = time.perf_counter()
-                    assert await registry.lookup_all(reader) == ()
-                    elapsed = time.perf_counter() - started
+                assert await registry.lookup_all(reader) == ()
                 await holder.rollback()
             finally:
                 await holder.close()
                 await reader.close()
-        assert elapsed - lateness.seconds < ddl.BUSY_TIMEOUT_MS / 5_000, (
-            f"it waited {elapsed:.3f}s for the lock, {lateness.seconds:.3f}s of it the loop's "
-            "lateness"
-        )
 
     async def test_a_store_without_the_table_still_gets_one(self, tmp_path: Path) -> None:
         """The other half, and the one the read could have broken: absent still means created."""

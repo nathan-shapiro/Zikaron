@@ -75,20 +75,47 @@ start a new session, and run `/zikaron-document-code` once — `~/Memory`'s timi
 the new orchestrator reaches a project only through its installer.
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
-2026-10-13), and chosen from §"Owed work". **In progress: M45, a refresh taken for regeneration**
-(`design/build-plan.md` §M45, brainstormed and its decisions taken 2026-12-27): a corpus's creator
-gives `regenerate` at `add`, an optional `meta` key, so no schema version moves and the tree stays
-`0.4.6.dev0`; status shows it, every refresh repeats it and hashes nothing, and the
-code-knowledge orchestrator re-adds once a corpus of its own that lacks it. **Built and reviewed
-to APPROVED, every nit addressed**, in the worktree `~/ZikaronTesting/Zikaron-m45-regenerate`
-(branch `m45-regenerate`, its own `.venv`; the brief's review `reviews/m45-regenerate-brief-review.md`,
-the build's in the worktree's `reviews/`), with the live run in `research/m45-live-run.md`; one
-observation done-when 2.2 asked for was not made, and the brief now says why. **Sent as a pull
-request** (operator, 2026-12-27), branch `m45-regenerate`; this file, edited here, was copied into
-the worktree for it. Its description carries the release note
-§M45 asks for — upgrade, re-run the installer, new session, `/zikaron-document-code` once — since
-the migration happens nowhere unless that note is read. After it lands, the machine where the
-mistake was seen runs `experiments/m45_refresh_callers.py` to see whether it recurs.
+2026-10-13), and chosen from §"Owed work". **M45 landed** (2026-12-27) through PR #48 as
+`c5b1468` — a corpus's creator gives `regenerate` at `add`, status shows it, every refresh repeats
+it, and the code-knowledge orchestrator migrates its corpora once (`design/build-plan.md` §M45;
+its reviews `reviews/m45-regenerate-brief-review.md` and `-build-review.md`; the live run
+`research/m45-live-run.md`) — and PR #47 (`setup-uv` `v10.4.2`) after it as `c38927e`. After the
+release, the machine where the mistake was seen runs `experiments/m45_refresh_callers.py` to see
+whether it recurs.
+
+**Merged since M45**: PR #49 (eight pins) as `66480ed`; PR #50 (fastembed 0.10.0, measured first,
+`research/fastembed-0.10-upgrade.md`) as `20bd89b`; PR #51 (dependabot's `huggingface_hub` 2.8.0,
+amended with `research/huggingface-hub-2-upgrade.md` and a corrected cache-layout sentence) as
+`efb293e`; and PR #52, the lateness meter's own tests on a stopped clock, as `e104140` — `main`'s
+head. The coverage slowdown asked about is measured absent
+(`research/coverage-slowdown-reports-2026-12.md`, the section under its title), and that note,
+uncommitted in this checkout, ships with the release.
+
+**M46 is built and reviewed** (2026-12-27), as PR #53 from `m46-timing` (worktree
+`~/ZikaronTesting/Zikaron-m46-timing`): no test bounds elapsed time from above (operator's scope:
+*structural* — every ceiling an event, a count, a spied or injected deadline or a test-owned
+clock; nothing under `zikaron/` changed). Both lateness meters are deleted,
+`design/coding-standards.md` §4's timing rule rewritten, and `tests/test_no_elapsed_time_ceilings.py`
+guards it. Brief:
+`design/build-plan.md` §M46, its survey `research/m46-timing-ceiling-survey.md`; reviews
+`reviews/m46-timing-brief-review.md` and `-build-review.md`, each APPROVED at round 4 with every
+nit applied; the per-row mutations (`experiments/m46_mutations.py`), stall and pinned-core runs and
+run time in `research/m46-build-evidence.md`. Its prediction is checked a month after it lands
+(§"Owed work").
+
+**The `0.4.6` release is held** (operator): its worktree
+`~/ZikaronTesting/Zikaron-release-0.4.6` holds the archive move of M45's block and an uncommitted
+copy of this file, to be re-copied from this file when the release resumes, since this copy is
+the live one. Then, once `v0.4.6` is tagged, the tree moves to `0.4.7.dev0`, this
+checkout is brought to `main`, and its `.venv` re-installed (`.venv/bin/pip install -e .
+--no-deps`). **This checkout is still at `dd28d6f` and runs pre-M45 code**, and so do the five
+projects on its `.venv`: M45 was built in a worktree, and its working tree holds only copies of
+M45's prose. **Git will not fast-forward it**: a fast-forward refuses a local edit even when it
+already equals the target, and an untracked file even when identical (probed). So it is brought to
+`main` by backing up its diff and untracked files under `~/ZikaronTesting/`, writing `main`'s
+version over each file `git diff origin/main` lists — each is a copy or an older version of what
+merged, nothing uncommitted is lost — and fast-forwarding; this file's live edits are then copied
+back and read. The release PR itself is built in a fresh worktree from `origin/main`.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and
@@ -161,6 +188,14 @@ Nothing here is scoped; each entry says what it is, the fix proposed and what to
 An owed item goes here the moment it is identified. The detail behind each is in
 `FINDINGS-archive.md` §"FINDINGS as it stood before the 2026-10-22 trim" and the notes named.
 
+- **M46's prediction, due a month after it lands**: no CI job fails on a timing verdict. Run the
+  query `design/build-plan.md` §M46 §"How we will know it worked" gives over that month — every
+  run of `check.yml`, **every attempt of it**, through `gh api …/actions/workflows/check.yml/runs`
+  and `…/runs/<id>/attempts/<n>/jobs` — and read each failed attempt's failing test. One whose
+  verdict rested on elapsed time, a watchdog firing on a correct version included, refutes M46;
+  the base rate before it was two such failures in two months. A failure of A19's test
+  (`test_mcp_connection_integration.py`, its 3.5 s margin inside a spawned service's real 5 s
+  budget) is that known exposure.
 - **A module named by its knowledge base** (`research/m45-live-run.md`, step 5): asked to bring
   `code-knowledge/mod` up to date, a session passed that name to `/zikaron-document-code`, whose
   argument is the module's directory, and the planner refused it before a retry with `mod`.

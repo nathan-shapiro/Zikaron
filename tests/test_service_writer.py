@@ -9,16 +9,24 @@ onto a file that is no longer the store.
 
 import asyncio
 import contextlib
+import dataclasses
 import shutil
 import time
 from pathlib import Path
+from typing import Final
 
 import aiosqlite
 import pytest
 
-from tests.contention_fixtures import call, error_of, external_writer, patch_budget
+from tests.contention_fixtures import (
+    WATCHDOG_SECONDS,
+    call,
+    error_of,
+    external_writer,
+    handed_deadlines,
+    patch_budget,
+)
 from tests.knowledge_fixtures import stub_spawn
-from tests.loop_lateness import loop_lateness
 from tests.service_fixtures import open_context
 from zikaron.core.knowledge import registry
 from zikaron.core.knowledge.database import KnowledgeDatabase
@@ -46,23 +54,24 @@ async def _memory_count(ctx: ServiceContext) -> int:
 
 
 async def test_a_task_that_asks_again_for_a_transaction_it_holds_fails_at_once(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Waiting would wait on itself for the whole budget and then answer a retryable `store_busy`
-    for a programming error no retry fixes; it must keep failing loudly, and at once."""
+    for a programming error no retry fixes; it must keep failing loudly, and at once.
+
+    The budget is set past the watchdog, so a version that waited on itself is a hang the watchdog
+    ends rather than a slow answer that only a ceiling on its time could tell from a fast one."""
+    patch_budget(monkeypatch, int(2 * WATCHDOG_SECONDS * 1000))
     async with open_context(tmp_path) as ctx:
 
         async def nested(db: aiosqlite.Connection) -> None:
             await transactions.in_one_transaction(db, _noop, failure=transactions.propagate)
 
-        async with loop_lateness() as lateness:
-            started = time.monotonic()
-            with pytest.raises(NestedTransactionError):
+        with pytest.raises(NestedTransactionError):
+            async with asyncio.timeout(WATCHDOG_SECONDS):
                 await transactions.in_one_transaction(
                     ctx.store.connection, nested, failure=transactions.propagate
                 )
-            elapsed = time.monotonic() - started
-        assert elapsed - lateness.seconds < 0.5, (elapsed, lateness)
 
 
 async def _noop(_db: aiosqlite.Connection) -> None:
@@ -97,83 +106,148 @@ async def test_no_two_transactions_nest_on_the_writer_whatever_the_interleaving(
 async def test_a_writers_whole_wait_is_one_budget_whichever_side_refuses_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two writers dispatched together behind another process's lock, held for ten budgets. The
-    first polls for the write lock; the second waits for the first's hold on the connection's lock.
-    Each answers `store_busy` about one budget from its dispatch — the second whether its
-    connection-lock wait or the poll refuses it. Were the two waits to compound, the second would
-    answer about a budget after the first.
+    """Two writers dispatched together behind another process's lock, held until both have
+    answered. The first polls for the write lock; the second waits for the first's hold on the
+    connection's lock, then polls in turn. Each answers `store_busy` at its budget, which is short
+    and real, since its expiry is the answer.
 
-    So the gap between the two answers is what is bounded, not each answer's time: a stall of the
-    whole process, which a loaded runner gives, delays both answers alike unless it falls in the
-    milliseconds between them. A writer the budget never cut would still be waiting when the lock
-    is released, and would answer a success; the release is nine budgets past the deadline, so a
-    stall that ends after it, and lets a poll find the lock free, is one of seconds."""
+    One budget for the whole wait is the claim, so the verdict is the deadline itself: each writer
+    hands its connection-lock wait and its poll the same object, where waits that compounded would
+    each be handed a budget of their own."""
     budget_ms = 500
     patch_budget(monkeypatch, budget_ms)
     async with open_context(tmp_path) as ctx:
-        with external_writer(ctx.store.path) as writer:
+        with handed_deadlines(monkeypatch) as handed, external_writer(ctx.store.path) as writer:
             writer.hold()
-            writer.release_after(10 * budget_ms / 1000)
 
             async def timed(index: int) -> tuple[float, tuple[int, dict[str, object]] | None]:
                 started = time.monotonic()
                 answer = await call(ctx, "memory_remember", {"gist": f"g{index}", "content": "c"})
                 return time.monotonic() - started, error_of(answer)
 
-            answers = await asyncio.gather(timed(0), timed(1))
-        for _elapsed, refused in answers:
+            writers = [asyncio.create_task(timed(index)) for index in range(2)]
+            async with asyncio.timeout(WATCHDOG_SECONDS):
+                answers = await asyncio.gather(*writers)
+        for elapsed, refused in answers:
             assert refused is not None, refused
             assert refused[0] == _STORE_BUSY, refused
-        first, second = sorted(elapsed for elapsed, _refused in answers)
-        assert first >= 0.8 * budget_ms / 1000, answers
-        assert second - first <= 0.5 * budget_ms / 1000, answers
+            assert elapsed >= 0.8 * budget_ms / 1000, answers
+        polled = [one for one in handed if one.wait == "poll" and one.task in writers]
+        assert polled, handed
+        for poll in polled:
+            (acquired,) = [one for one in handed if one.wait == "acquire" and one.task is poll.task]
+            assert poll.deadline is acquired.deadline, (poll, acquired)
 
 
 async def test_the_wait_for_the_write_lock_ends_at_the_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The write-lock half of the one budget: a transaction whose deadline is half spent polls for
-    the write lock only for the other half, so behind another process's lock it is refused at the
-    deadline — not a whole budget after it, and not wherever SQLite's own sleep lands."""
-    budget_ms = 1000
-    patch_budget(monkeypatch, budget_ms)
+    """The write-lock half of the one budget: the poll for the write lock ends at the deadline it
+    was given — not a whole budget after it, and not wherever SQLite's own sleep lands.
+
+    The deadline is one the test made, which has passed once the write lock has been refused
+    `_REFUSALS` times — refusals the test counts as they happen, apart from how often the deadline
+    is consulted — so the verdict is a count of attempts: a poll that stops at the deadline is
+    refused exactly that many times, one that consults it late is refused more, and one that never
+    does is a hang the watchdog ends."""
+    patch_budget(monkeypatch, int(2 * WATCHDOG_SECONDS * 1000))
+    refused: list[None] = []
+    real_is_contention = transactions.is_contention
+
+    def counted(error: aiosqlite.Error) -> bool:
+        refused.append(None)
+        return real_is_contention(error)
+
+    monkeypatch.setattr(transactions, "is_contention", counted)
     async with open_context(tmp_path) as ctx:
         with external_writer(ctx.store.path) as writer:
             writer.hold()
-            async with loop_lateness() as lateness:
-                deadline = Deadline(
-                    at=time.monotonic() + 0.5 * budget_ms / 1000, set_by_caller=False
-                )
-                with pytest.raises(aiosqlite.OperationalError):
+            deadline = _PassesAfterRefusals(
+                at=time.monotonic(), set_by_caller=False, refused=refused, after=_REFUSALS
+            )
+            with pytest.raises(aiosqlite.OperationalError):
+                async with asyncio.timeout(WATCHDOG_SECONDS):
                     await transactions.in_one_transaction(
                         ctx.store.connection,
                         _noop,
                         failure=transactions.propagate,
                         deadline=deadline,
                     )
-                overrun = time.monotonic() - deadline.at
-    assert overrun >= 0, overrun
-    assert overrun - lateness.seconds < 0.25 * budget_ms / 1000, (overrun, lateness)
+    assert len(refused) == _REFUSALS, refused
 
 
-async def test_a_write_lock_freed_during_the_wait_is_taken(tmp_path: Path) -> None:
+_REFUSALS: Final = 4
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PassesAfterRefusals(Deadline):
+    """A deadline that has passed once `refused` holds `after` refusals and not before, with a
+    sliver left until then, so that waits on it are short and none of them is decided by the
+    clock."""
+
+    refused: list[None] = dataclasses.field(default_factory=list)
+    after: int = 1
+
+    def passed(self) -> bool:
+        return len(self.refused) >= self.after
+
+    def remaining(self) -> float:
+        return 0.0 if self.passed() else 0.001
+
+
+async def test_a_write_lock_freed_during_the_wait_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Refused at once while another process holds the lock, the `BEGIN` is retried, and the
-    transaction proceeds within a few polls of the lock's release — not at the budget's end, and not
-    at a pause long enough to cost a request its deadline."""
+    transaction proceeds at the first attempt after the lock's release — not at the budget's end,
+    and not after a pause long enough to cost a request its deadline.
+
+    The lock is released at a refusal the test counts, where a timer set before the request would
+    race it, and every pause the poll sleeps is recorded: both verdicts are counts and arguments,
+    which a stall moves neither of. The pauses are bounded by a literal rather than one read from
+    the constant they exist to hold down."""
+    patch_budget(monkeypatch, int(2 * WATCHDOG_SECONDS * 1000))
     async with open_context(tmp_path) as ctx:
         with external_writer(ctx.store.path) as writer:
             writer.hold()
-            async with loop_lateness() as lateness:
-                started = time.monotonic()
-                writer.release_after(0.3)
+            refusals = 0
+            real_is_contention = transactions.is_contention
+
+            def counted(error: aiosqlite.Error) -> bool:
+                nonlocal refusals
+                refusals += 1
+                if refusals == _RELEASED_AT_REFUSAL:
+                    writer.release()
+                return real_is_contention(error)
+
+            sleeps = _RecordedSleeps()
+            monkeypatch.setattr(transactions, "is_contention", counted)
+            monkeypatch.setattr(transactions, "asyncio", sleeps)
+            async with asyncio.timeout(WATCHDOG_SECONDS):
                 await transactions.in_one_transaction(
                     ctx.store.connection, _noop, failure=transactions.propagate
                 )
-                late = time.monotonic() - started - 0.3
-        # A fixed bound, four times the longest pause, rather than one read from the constant it
-        # exists to hold down.
-        assert late >= 0, late
-        assert late - lateness.seconds < 0.1, (late, lateness)
+    assert refusals == _RELEASED_AT_REFUSAL, refusals
+    assert len(sleeps.pauses) == _RELEASED_AT_REFUSAL, sleeps.pauses
+    assert max(sleeps.pauses) <= 0.025, sleeps.pauses
+
+
+#: Past the refusal at which the doubling pause reaches its longest, so a longer cap shows.
+_RELEASED_AT_REFUSAL: Final = 8
+
+
+class _RecordedSleeps:
+    """`asyncio` as `transactions` sees it, but recording every pause it sleeps."""
+
+    def __init__(self) -> None:
+        self.pauses: list[float] = []
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(asyncio, name)
+
+    async def sleep(self, seconds: float) -> None:
+        self.pauses.append(seconds)
+        await asyncio.sleep(seconds)
 
 
 async def test_the_wait_for_the_writers_lock_ends_at_the_budget(
@@ -185,7 +259,9 @@ async def test_the_wait_for_the_writers_lock_ends_at_the_budget(
 
     The transaction holds the writer until the request has answered, not for a fixed time a stall
     of the process could let expire first; a request that waits it out costs a watchdog's ten
-    seconds."""
+    seconds. The budget stays short and real, since its expiry is the answer, and that it is *one*
+    budget from the request is the bracket on the deadline the wait was handed: its instant lies a
+    budget after a reading taken before the request and a budget after the spy saw it."""
     budget_ms = 400
     patch_budget(monkeypatch, budget_ms)
     async with open_context(tmp_path) as ctx:
@@ -193,7 +269,7 @@ async def test_the_wait_for_the_writers_lock_ends_at_the_budget(
 
         async def long_transaction(_db: aiosqlite.Connection) -> None:
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(answered.wait(), timeout=10.0)
+                await asyncio.wait_for(answered.wait(), timeout=WATCHDOG_SECONDS)
 
         holding = asyncio.create_task(
             transactions.in_one_transaction(
@@ -201,7 +277,7 @@ async def test_the_wait_for_the_writers_lock_ends_at_the_budget(
             )
         )
         await asyncio.sleep(0.05)
-        async with loop_lateness() as lateness:
+        with handed_deadlines(monkeypatch) as handed:
             started = time.monotonic()
             refused = error_of(await call(ctx, "memory_remember", {"gist": "g", "content": "c"}))
             elapsed = time.monotonic() - started
@@ -209,7 +285,9 @@ async def test_the_wait_for_the_writers_lock_ends_at_the_budget(
         await holding
         assert refused == (_STORE_BUSY, {"verb": "memory_remember"}), refused
         assert elapsed >= 0.8 * budget_ms / 1000, elapsed
-        assert elapsed - lateness.seconds <= 1.4 * budget_ms / 1000, (elapsed, lateness)
+        (waited, *_) = [one for one in handed if one.wait == "acquire"]
+        budget = budget_ms / 1000
+        assert started + budget <= waited.deadline.at <= waited.seen_at + budget, (started, waited)
 
 
 async def _close_the_writer_on_the_next_failed_commit(

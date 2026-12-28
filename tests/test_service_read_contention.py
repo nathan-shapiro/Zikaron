@@ -20,10 +20,10 @@ from tests.contention_fixtures import (
     error_of,
     event_batches,
     external_writer,
+    handed_deadlines,
     patch_budget,
     until,
 )
-from tests.loop_lateness import loop_lateness
 from tests.service_fixtures import open_context
 from zikaron.core.retrieval import reads
 from zikaron.core.retrieval.retrieve import retrieve as real_retrieve
@@ -84,21 +84,27 @@ async def test_a_read_whose_hold_outlasts_its_bound_answers_store_busy_and_recor
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Its item is withdrawn at its own bound, before the batch holding it gives up, so it answers
-    on time and its row is never written — not even once the lock is released."""
+    on time and its row is never written — not even once the lock is released.
+
+    The lock is held until the read has answered, and the bound is short and real, since its
+    expiry is the answer. That the bound is the read's own — one budget restarted after the embed —
+    is the bracket on the deadline its rows were handed."""
     budget_ms = 400
     patch_budget(monkeypatch, budget_ms)
     async with open_context(tmp_path) as ctx:
         await _seeded(ctx)
         await ctx.events.flushed()
-        with external_writer(ctx.store.path) as writer:
+        with external_writer(ctx.store.path) as writer, handed_deadlines(monkeypatch) as handed:
             writer.hold()
-            async with loop_lateness() as lateness:
-                started = time.monotonic()
+            started = time.monotonic()
+            async with asyncio.timeout(WATCHDOG_SECONDS):
                 refused = error_of(await call(ctx, "memory_search", {"query": "proto"}))
-                elapsed = time.monotonic() - started
+            elapsed = time.monotonic() - started
         assert refused == (_STORE_BUSY, {"verb": "search"}), refused
         assert elapsed >= 0.8 * budget_ms / 1000, elapsed
-        assert elapsed - lateness.seconds <= 1.3 * budget_ms / 1000, (elapsed, lateness)
+        (rows,) = [one for one in handed if one.wait == "write"]
+        budget = budget_ms / 1000
+        assert started + budget <= rows.deadline.at <= rows.seen_at + budget, (started, rows)
         assert await _search_rows(ctx) == []
 
 
@@ -137,12 +143,15 @@ async def test_no_lease_is_held_across_the_wait_for_the_write_lock(
 async def test_a_reads_lease_wait_and_lock_wait_share_one_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every lease is held until about half the budget, and another process's write lock for ten
-    budgets, far past either answer. The read gets a lease at half, reads, and waits for the lock
-    only what is left: it answers about one budget from its start. Waiting a whole budget of its own
-    at the lock instead, it would answer at about one and a half."""
-    budget_ms = 500
-    patch_budget(monkeypatch, budget_ms)
+    """A read waits first for a lease, every one pinned, and then, with its rows, for another
+    process's write lock. The two waits share one bound: the deadline the read's lease waited under
+    is the one its rows are handed, where a wait at the lock with a budget of its own would let the
+    read answer up to a budget late.
+
+    Nothing has to expire, so the budget is long and the verdict is the deadline itself: the pins
+    are released once the read is seen waiting for a lease, and the lock once its rows are seen
+    waiting for the writer, where timers set before the read would race it."""
+    patch_budget(monkeypatch, int(2 * WATCHDOG_SECONDS * 1000))
     async with open_context(tmp_path) as ctx:
         await _seeded(ctx)
         release = asyncio.Event()
@@ -155,27 +164,30 @@ async def test_a_reads_lease_wait_and_lock_wait_share_one_bound(
                 await release.wait()
 
         pinned = [asyncio.create_task(pin()) for _ in range(POOL_SIZE)]
-        while leased < POOL_SIZE:
-            await asyncio.sleep(0.01)
+        await until(lambda: leased == POOL_SIZE)
         await ctx.events.flushed()
-        with external_writer(ctx.store.path) as writer:
+        with handed_deadlines(monkeypatch) as handed, external_writer(ctx.store.path) as writer:
             writer.hold()
-            writer.release_after(10 * budget_ms / 1000)
-            asyncio.get_running_loop().call_later(0.5 * budget_ms / 1000, release.set)
-            async with loop_lateness() as lateness:
-                started = time.monotonic()
-                refused = error_of(await call(ctx, "memory_search", {"query": "proto"}))
-                elapsed = time.monotonic() - started
+            searching = asyncio.create_task(call(ctx, "memory_search", {"query": "proto"}))
+            await until(lambda: any(one.wait == "lease" for one in handed))
+            release.set()
+            await until(lambda: any(one.wait == "write" for one in handed))
+            writer.release()
+            answered = await asyncio.wait_for(searching, WATCHDOG_SECONDS)
             await asyncio.gather(*pinned)
-        assert refused is not None, refused
-        assert refused[0] == _STORE_BUSY, refused
-        assert elapsed >= 0.8 * budget_ms / 1000, elapsed
-        assert elapsed - lateness.seconds <= 1.25 * budget_ms / 1000, (elapsed, lateness)
+        assert error_of(answered) is None, answered
+        (lease,) = [one for one in handed if one.wait == "lease" and one.task is searching]
+        (rows,) = [one for one in handed if one.wait == "write" and one.task is searching]
+        assert rows.deadline is lease.deadline, (lease, rows)
 
 
 async def test_a_read_at_an_exhausted_pool_answers_store_busy_at_its_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Every lease pinned until the read has answered: the read is refused at its budget, short and
+    real since its expiry is the answer, rather than waiting for a lease to come free. Awaited
+    under the watchdog, so a read that waited for the pins is a hang it ends; and the deadline the
+    lease wait was handed is bracketed to one budget from the read."""
     budget_ms = 300
     patch_budget(monkeypatch, budget_ms)
     async with open_context(tmp_path) as ctx:
@@ -189,14 +201,16 @@ async def test_a_read_at_an_exhausted_pool_answers_store_busy_at_its_budget(
                 await release.wait()
 
         pinned = [asyncio.create_task(pin()) for _ in range(POOL_SIZE)]
-        while leased < POOL_SIZE:
-            await asyncio.sleep(0.01)
-        async with loop_lateness() as lateness:
+        await until(lambda: leased == POOL_SIZE)
+        with handed_deadlines(monkeypatch) as handed:
             started = time.monotonic()
-            refused = error_of(await call(ctx, "memory_search", {"query": "proto"}))
+            async with asyncio.timeout(WATCHDOG_SECONDS):
+                refused = error_of(await call(ctx, "memory_search", {"query": "proto"}))
             elapsed = time.monotonic() - started
         release.set()
         await asyncio.gather(*pinned)
         assert refused == (_STORE_BUSY, {"verb": "memory_search"}), refused
         assert elapsed >= 0.8 * budget_ms / 1000, elapsed
-        assert elapsed - lateness.seconds <= 1.5 * budget_ms / 1000, (elapsed, lateness)
+        (lease,) = [one for one in handed if one.wait == "lease"]
+        budget = budget_ms / 1000
+        assert started + budget <= lease.deadline.at <= lease.seen_at + budget, (started, lease)

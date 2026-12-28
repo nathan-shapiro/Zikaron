@@ -17,6 +17,7 @@ from typing import Literal
 
 import pytest
 
+from tests.clock_doubles import SteppedClock
 from zikaron.core.errors import ErrorCode
 from zikaron.core.store import ddl
 from zikaron.harness.spec import CLAUDE_CODE, KIRO, HarnessSpec
@@ -603,6 +604,16 @@ def _hook_log_entries(tmp_path: Path) -> list[str]:
     return [line.split(" ", 1)[1] for line in text.splitlines()]
 
 
+def _stop_the_hook_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`push`, `rpc` and `connect` read one clock, which never moves: no time passes between a
+    push's start and its send, so a stall of the process cannot turn a push these tests send and
+    leave unanswered into one whose deadline passed before the send. The socket's own timeout,
+    which is real, is what ends the wait for the answer."""
+    clock = SteppedClock()
+    for module in (push, rpc, connect):
+        monkeypatch.setattr(module, "time", clock)
+
+
 def _connect_cold(sock_path: Path, **_arguments: object) -> connect.Connection:
     """`connect_once` as it returns once a service it found absent has answered `health()`."""
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -708,6 +719,7 @@ def test_a_late_push_to_a_service_it_found_absent_is_starting_and_raises_no_alar
     """To a push that found the service absent, lateness means the start is still running, not
     that anything failed: `hook.log` says `starting`, followed by the lateness it would otherwise
     have been, and the model is told memories resume rather than asked to alarm the operator."""
+    _stop_the_hook_clocks(monkeypatch)
     monkeypatch.setenv("KIRO_SESSION_ID", "s1")
     monkeypatch.setattr(push, "_COLD_START_DEADLINE_SECONDS", late.deadline_seconds)
     monkeypatch.setattr(connect, "connect_once", _connect_cold)
@@ -730,6 +742,7 @@ def test_the_same_lateness_from_a_running_service_keeps_its_kind_and_the_alarm(
 ) -> None:
     """A service that was already running, and reports no model load still under way, and still
     answers late is the wedge case, which the operator has to hear about."""
+    _stop_the_hook_clocks(monkeypatch)
     monkeypatch.setenv("KIRO_SESSION_ID", "s1")
     monkeypatch.setattr(push, "_DEADLINE_SECONDS", late.deadline_seconds)
     service = fake_service(late.respond_with, never_answers=late.never_answers)
@@ -851,6 +864,7 @@ def test_a_running_service_still_loading_its_model_is_a_start_only_while_young(
     loading, so the first push finds it running and then waits on the load. Young, that is a start;
     still loading long after a start should have finished, it has stalled and the operator has to
     hear about it."""
+    _stop_the_hook_clocks(monkeypatch)
     monkeypatch.setenv("KIRO_SESSION_ID", "s1")
     monkeypatch.setattr(push, "_DEADLINE_SECONDS", 0.2)
     monkeypatch.setattr(push, "_COLD_START_DEADLINE_SECONDS", 0.5)

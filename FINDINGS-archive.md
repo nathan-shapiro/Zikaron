@@ -3250,6 +3250,9 @@ Plan:
 
 
 ## References
+- **M46's reviews (2026-12-27)** — `reviews/m46-timing-brief-review.md` and
+  `reviews/m46-timing-build-review.md`; its survey `research/m46-timing-ceiling-survey.md` and its
+  build evidence `research/m46-build-evidence.md`.
 - **M45's brief review (2026-12-27)** — `reviews/m45-regenerate-brief-review.md`.
 - **How Zikaron is used in `~/Memory` (2026-12-27)** — `research/memory-project-usage-audit-2026-12-27.md`
   (its transcripts, 2026-08-17 to 2026-12-27, and a `VACUUM INTO` snapshot of its store: push and

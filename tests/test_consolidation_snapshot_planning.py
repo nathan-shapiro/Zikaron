@@ -12,8 +12,8 @@ computes" a moment a test can act in rather than a race.
 
 import asyncio
 import dataclasses
-import time
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +22,7 @@ import aiosqlite
 import pytest
 
 from tests.consolidation_fixtures import CONSOLIDATOR_PID, Consolidator, consolidator
-from tests.contention_fixtures import call, error_of, patch_budget
+from tests.contention_fixtures import WATCHDOG_SECONDS, call, error_of, patch_budget, until
 from tests.fake_encoder import FakeEncoder
 from tests.service_fixtures import open_context
 from zikaron.core.consolidation import grouping, planning, serving
@@ -201,28 +201,49 @@ async def consolidator_call(ctx: ServiceContext, method: str) -> dict[str, objec
     return await call(ctx, method, {}, kind=ClientKind.CONSOLIDATOR.value)
 
 
-async def test_next_group_takes_no_write_lock_while_the_model_loads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+class _WatchedLoad(BackgroundLoadedEncoder):
+    """A background load that says when something first waits for it — `failure()` and every use
+    of the model wait through one of the two calls below. The load itself starts at construction,
+    so its start says nothing about who is waiting."""
+
+    def __init__(
+        self, *, model_name: str, load: Callable[[str], Encoder], waited: threading.Event
+    ) -> None:
+        super().__init__(model_name=model_name, load=load)
+        self._waited = waited
+
+    def failure(self) -> BaseException | None:
+        self._waited.set()
+        return super().failure()
+
+    def _resolved(self) -> Encoder:
+        self._waited.set()
+        return super()._resolved()
+
+
+async def test_next_group_takes_no_write_lock_while_the_model_loads(tmp_path: Path) -> None:
     """A serve embeds inside its transaction, so a cold load there would hold SQLite's write lock
     for the whole load while every other writer met its budget. `next_group` waits for the load
     first. Probed with `memory_fetch`, which writes without embedding and so does not itself wait
     on the load — a `remember` would, and would pass either way. The fixture holds an active run of
-    the caller's own with a servable group, so the serve embeds; an empty store embeds nothing."""
-    budget_ms = 400
-    patch_budget(monkeypatch, budget_ms)
+    the caller's own with a servable group, so the serve embeds; an empty store embeds nothing.
+
+    The probe runs once the serve is seen waiting on the load, and the load ends only once the probe
+    has answered, so the probe always runs while the serve waits."""
     async with open_context(tmp_path) as ctx:
         remembered = await call(ctx, "memory_remember", {"gist": _A[0], "content": _A[1]})
         uuid = remembered["result"]["uuid"]  # type: ignore[index]
         await consolidator_call(ctx, "memory_plan_groups")
         assert isinstance(ctx.encoder, FakeEncoder)
         loaded = ctx.encoder
+        serve_waiting = threading.Event()
+        probe_answered = threading.Event()
 
         def slow_load(_model_name: str) -> Encoder:
-            time.sleep(3 * budget_ms / 1000)
+            probe_answered.wait(timeout=2 * WATCHDOG_SECONDS)
             return loaded
 
-        loading = BackgroundLoadedEncoder(model_name=loaded.model_name, load=slow_load)
+        loading = _WatchedLoad(model_name=loaded.model_name, load=slow_load, waited=serve_waiting)
         loading.declare_dim(loaded.dim)
         cold = dataclasses.replace(
             ctx,
@@ -231,9 +252,13 @@ async def test_next_group_takes_no_write_lock_while_the_model_loads(
             index=IndexingContext.for_store(ctx.store, ctx.config, loading),
         )
         serving_task = asyncio.create_task(consolidator_call(cold, "memory_next_group"))
-        await asyncio.sleep(0.05)
-        fetched = await call(cold, "memory_fetch", {"uuids": [uuid]})
+        try:
+            await until(serve_waiting.is_set)
+            fetched = await asyncio.wait_for(
+                call(cold, "memory_fetch", {"uuids": [uuid]}), WATCHDOG_SECONDS
+            )
+        finally:
+            probe_answered.set()
         assert error_of(fetched) is None, fetched
-        assert not serving_task.done(), "the load finished before the probe, so it tested nothing"
-        served = await serving_task
+        served = await asyncio.wait_for(serving_task, WATCHDOG_SECONDS)
         assert error_of(served) is None, served
