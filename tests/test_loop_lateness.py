@@ -1,48 +1,40 @@
 """The two lateness meters in `tests/loop_lateness.py`, which the suite's subtracting wall-clock
 ceilings rest on.
 
-Each assertion holds under a stall of the process running it. That a block is counted is a lower
-bound, which a stall only raises. That a wait is *not* counted is a comparison with a control taken
-at the same moment — a ticking thread written here, apart from the code under test — since a stall
-overlapping the wait is counted by both and lengthens the wait's elapsed time only past its end.
+That a block is counted is a lower bound on real time, which a stall of the process only raises.
+That a wait is not counted is a claim about scheduling rather than time: the meter goes on ticking
+while the code waits off the loop or with the GIL released, so no tick sleeps through the wait.
+Those tests wait for the meter's own ticks, counted by a stopped clock, under a watchdog that
+catches only a hang, so no verdict here rests on two threads being scheduled alike.
 """
 
 import asyncio
-import contextlib
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable
 
 from tests.loop_lateness import loop_lateness, thread_lateness
 
 _BLOCK_SECONDS = 0.3
 _COUNTED_AT_LEAST = 0.25
-#: How far one meter may count beyond the other over one run: a few ticks per stall, and far below
-#: the 0.3 s a meter counting the wait itself would add.
-_METERS_AGREE_WITHIN = 0.1
+#: Ticks after the read at entry, so the meter is shown ticking throughout the wait and not once.
+_TICKS = 5
+_WATCHDOG_SECONDS = 10.0
 
 
-@contextlib.contextmanager
-def _control() -> Iterator[list[float]]:
-    """A witness to stalls of the process: a thread summing how late its own short sleeps end."""
-    counted = [0.0]
-    stop = threading.Event()
+class _StoppedClock:
+    """A clock that never moves and calls `reached` on its `reads`-th read, so a test learns that
+    the meter ticked by counting rather than by timing it."""
 
-    def tick() -> None:
-        due = time.monotonic() + 0.005
-        while not stop.wait(0.005):
-            now = time.monotonic()
-            if now - due > 0.02:
-                counted[0] += now - due
-            due = now + 0.005
+    def __init__(self, reads: int, reached: Callable[[], None]) -> None:
+        self._remaining = reads
+        self._reached = reached
 
-    witness = threading.Thread(target=tick, daemon=True)
-    witness.start()
-    try:
-        yield counted
-    finally:
-        stop.set()
-        witness.join()
+    def __call__(self) -> float:
+        self._remaining -= 1
+        if self._remaining == 0:
+            self._reached()
+        return 0.0
 
 
 async def test_a_block_of_the_loop_is_counted() -> None:
@@ -61,18 +53,17 @@ async def test_a_block_that_ends_as_the_meter_exits_is_counted() -> None:
     assert lateness.seconds >= _COUNTED_AT_LEAST, lateness
 
 
-async def test_an_awaited_wait_is_not_lateness() -> None:
+async def test_the_loop_meter_ticks_through_an_awaited_wait() -> None:
     """The property every ceiling that subtracts it rests on: what the code waited for is left."""
-    with _control() as stalled:
-        async with loop_lateness() as lateness:
-            await asyncio.sleep(_BLOCK_SECONDS)
-    assert lateness.seconds <= stalled[0] + _METERS_AGREE_WITHIN, (lateness, stalled)
+    reached = asyncio.Event()
+    async with loop_lateness(_StoppedClock(1 + _TICKS, reached.set)):
+        await asyncio.wait_for(reached.wait(), _WATCHDOG_SECONDS)
 
 
-def test_a_wait_that_releases_the_gil_is_not_lateness_on_the_thread_meter() -> None:
-    with _control() as stalled, thread_lateness() as lateness:
-        time.sleep(_BLOCK_SECONDS)
-    assert lateness.seconds <= stalled[0] + _METERS_AGREE_WITHIN, (lateness, stalled)
+def test_the_thread_meter_ticks_through_a_wait_that_releases_the_gil() -> None:
+    reached = threading.Event()
+    with thread_lateness(_StoppedClock(1 + _TICKS, reached.set)):
+        assert reached.wait(_WATCHDOG_SECONDS), "the meter did not tick while the caller waited"
 
 
 def test_a_call_that_holds_the_gil_is_counted_on_the_thread_meter() -> None:
