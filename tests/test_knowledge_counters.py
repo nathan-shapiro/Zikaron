@@ -6,17 +6,17 @@ because the likelier drift is the design being revised while the code stays put 
 writing a key nothing reports is invisible from either side on its own.
 """
 
+import asyncio
 import re
-import time
 from pathlib import Path
 from typing import Final
 
 import aiosqlite
 import pytest
 
+from tests.contention_fixtures import WATCHDOG_SECONDS
 from tests.design_tables import table_with_columns
 from tests.knowledge_fixtures import add_base, add_request, config_for, corpus_root, open_store
-from tests.loop_lateness import loop_lateness
 from zikaron.core.knowledge import counters as counter_module
 from zikaron.core.knowledge import database, ddl, meta
 from zikaron.core.knowledge.counters import (
@@ -183,42 +183,38 @@ class TestRecordingASearch:
         assert timeout == ddl.BUSY_TIMEOUT_MS
 
     async def test_a_held_writer_lock_abandons_the_write_rather_than_waiting(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The whole reason the timeout is dropped to nothing: a build holds this lock for minutes
         at a time, and a search must not stop for it. The counts are lost, which is the stated
         trade.
 
-        **The elapsed time is asserted, and without it this test proved only half its own name.**
         Whether the connection waits out `busy_timeout` or refuses at once, the call returns
-        `False` and the counters stay where they were — so a version that waited the full five
-        seconds passed every other assertion here. Found by mutation: leaving the timeout at its
-        ordinary value changed the return value not at all, and only the clock.
+        `False` and the counters stay where they were, so what tells the two apart is how long the
+        wait lasts: the connection's timeout, and the one `record_search` restores, are set to twice
+        the watchdog. A version that waited is caught by the watchdog and costs that whole wait,
+        since SQLite's wait on the worker thread cannot be cancelled and the cancelled call's
+        rollback queues behind it.
         """
+        long_wait_ms = int(2 * WATCHDOG_SECONDS * 1000)
+        monkeypatch.setattr(ddl, "BUSY_TIMEOUT_MS", long_wait_ms)
         db_path, connection = await _open_corpus_db(tmp_path)
         holder, _inode = await open_connection(db_path, pragmas=ddl.PRAGMAS, existing_only=True)
         try:
+            await connection.execute(f"PRAGMA busy_timeout = {long_wait_ms}")
             await holder.execute("BEGIN IMMEDIATE")
             await holder.execute("INSERT INTO meta (key, value) VALUES ('held', '1')")
-
-            async with loop_lateness() as lateness:
-                started = time.perf_counter()
-                assert not await counter_module.record_search(
-                    connection, SearchTally(results=4, stale=2)
-                )
-                elapsed = time.perf_counter() - started
+            recorded = await asyncio.wait_for(
+                counter_module.record_search(connection, SearchTally(results=4, stale=2)),
+                WATCHDOG_SECONDS,
+            )
+            assert not recorded
             await holder.rollback()
             raw = await database.read_meta(connection)
         finally:
             await holder.close()
             await connection.close()
         assert raw["searches"] == "0", "an abandoned write leaves the counters where they were"
-        # A fifth of the wait it must not have taken, and far enough above an immediate refusal
-        # that only a genuine wait crosses it.
-        assert elapsed - lateness.seconds < ddl.BUSY_TIMEOUT_MS / 5_000, (
-            f"it waited {elapsed:.3f}s for the lock, {lateness.seconds:.3f}s of it the loop's "
-            "lateness"
-        )
 
     async def test_the_timeout_is_restored_even_when_the_write_was_abandoned(
         self, tmp_path: Path

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.loop_lateness import loop_lateness
+from tests.contention_fixtures import WATCHDOG_SECONDS
 from zikaron.core.knowledge import source_hash
 from zikaron.core.knowledge.source_hash import (
     HashBudget,
@@ -298,42 +298,49 @@ class TestABatch:
         assert hashed == {"a.txt": SourceState.UNVERIFIABLE, "gone.txt": SourceState.MISSING}
 
 
+class _OpenThenSpent(HashBudget):
+    """A budget open at its first reading and spent from its second on."""
+
+    readings = 0
+
+    def remaining(self) -> float:
+        self.readings += 1
+        return 5.0 if self.readings == 1 else 0.0
+
+
 class TestTheBudget:
     async def test_a_check_that_blocks_past_the_budget_is_abandoned_and_the_loop_stays_free(
         self, repository: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A regular file on a hung mount blocks its thread in the kernel; the search must not."""
+        """A regular file on a hung mount blocks its thread in the kernel; the search must not.
+
+        The budget is open at the search's first reading and spent at its second, which times the
+        check, so the check has started when it is given up on. It stays blocked until the search
+        has answered, so the answer is what shows the loop was free; and the check's own wait has a
+        timeout twice the watchdog, whose return says whether it ended by release or by running
+        out — the only witness to a check that blocked the loop, which would stop every timer on
+        it."""
         released = threading.Event()
+        ended_by_release: list[bool] = []
+        returned = threading.Event()
 
         def _hung(*_arguments: object) -> object:
-            released.wait(timeout=10)
+            ended_by_release.append(released.wait(timeout=2 * WATCHDOG_SECONDS))
+            returned.set()
             raise AssertionError("never reached in time")
 
         monkeypatch.setattr(source_hash, "_checked", _hung)
-        ticks = 0
-
-        async def _tick() -> None:
-            nonlocal ticks
-            while True:
-                ticks += 1
-                await asyncio.sleep(0.01)
-
-        ticker = asyncio.create_task(_tick())
-        async with loop_lateness() as lateness:
-            started = time.monotonic()
-            try:
-                # The ticker's count cannot be corrected for lateness — a check that blocked the
-                # loop would be counted as lateness too, and the ceiling below no longer sees one —
-                # so the margin is the defence: a hundred turns against five, which a stall must
-                # eat nineteen-twentieths of the budget to cross.
-                hashed = await _hash(repository, "a.txt", budget=HashBudget(1.0))
-            finally:
-                ticker.cancel()
-                released.set()
-            elapsed = time.monotonic() - started
+        try:
+            hashed = await asyncio.wait_for(
+                _hash(repository, "a.txt", budget=_OpenThenSpent()), WATCHDOG_SECONDS
+            )
+            answered_while_the_check_was_blocked = not returned.is_set()
+        finally:
+            released.set()
         assert hashed["a.txt"] is SourceState.UNVERIFIABLE
-        assert elapsed - lateness.seconds < 2, (elapsed, lateness)
-        assert ticks > 5, "the event loop went on serving while the check was blocked"
+        assert answered_while_the_check_was_blocked
+        assert await asyncio.to_thread(returned.wait, WATCHDOG_SECONDS)
+        assert ended_by_release == [True], "the check was released, not run out"
 
     async def test_a_spent_budget_runs_no_git(
         self, repository: Path, monkeypatch: pytest.MonkeyPatch
@@ -400,10 +407,8 @@ class TestTheBudget:
         (repository / "a.txt").write_bytes(b"a\n")
         sleep = shutil.which("sleep")
         assert sleep is not None
-        # Not corrected for lateness: a git waited for on the loop rather than on its own thread
-        # would be lateness, and a subtraction would hide that wait. So git hangs for twenty
-        # seconds against a ceiling of five, and a search that gives it up at the budget answers
-        # in about a third of one.
+        # git hangs for twenty seconds against a watchdog of five, and a search that gives it up
+        # at the budget answers in about a third of one.
         _fake_git(monkeypatch, tmp_path, f"exec {sleep} 20", executable=True)
         started = time.monotonic()
         hashed = await _hash(repository, "a.txt", budget=HashBudget(0.3))
@@ -436,14 +441,10 @@ class TestAGitThatMisbehaves:
         self, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (repository / "a.txt").write_bytes(b"a\n")
-        _fake_git(monkeypatch, tmp_path, "exit 0", executable=True)
-        async with loop_lateness() as lateness:
-            started = time.monotonic()
-            assert (await _hash(repository, "a.txt"))["a.txt"] is SourceState.UNVERIFIABLE
-            elapsed = time.monotonic() - started
-        assert elapsed - lateness.seconds < 1, (
-            f"git was run again over a batch it had answered: {elapsed:.3f}s, {lateness}"
-        )
+        runs = tmp_path / "git-runs"
+        _fake_git(monkeypatch, tmp_path, f"echo run >> {runs}\nexit 0", executable=True)
+        assert (await _hash(repository, "a.txt"))["a.txt"] is SourceState.UNVERIFIABLE
+        assert runs.read_text().splitlines() == ["run"], "git was run again over its batch"
 
 
 def _is(found: os.stat_result, path: Path) -> bool:

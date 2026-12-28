@@ -12,6 +12,7 @@ values are computed in the test.
 import asyncio
 import hashlib
 import sqlite3
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
@@ -21,6 +22,7 @@ from typing import Final
 import aiosqlite
 import pytest
 
+from tests.contention_fixtures import WATCHDOG_SECONDS, until
 from tests.fake_encoder import FakeEncoder
 from tests.knowledge_fixtures import (
     add_base,
@@ -234,43 +236,64 @@ class TestOneBudgetForTheWholeSearch:
             for name in ("a", "b", "c")
         }
         async with _store(tmp_path, corpora) as (store_dir, db, config):
-            # A budget of a second against a check blocked for ten, and another request at a tenth
-            # of one. The ceiling below is not corrected for lateness: a check run on the loop
-            # rather than on its own thread is a defect it must see, and would be lateness. So the
-            # margin is the defence — a search abandoning the check answers in about a second, one
-            # waiting for it in ten, and the ceiling sits at five.
+            # A budget of a second against a check blocked until the search has answered, which
+            # waits for that release for twice the watchdog at most. The second starts at the
+            # corpus that blocks, so its expiry is the abandonment and nothing else has to fit in
+            # it: `a` is checked, and its git run, under a budget past the watchdog. Another request
+            # is made once the check is seen blocked, and must be answered while it still is; and
+            # the check's wait must end by the release rather than by running out — the only
+            # witness to a check run on the loop, which would stop every timer on it. A search
+            # abandoning the check answers in about a second, one waiting for it in twenty, and the
+            # watchdog on its time sits at five.
             monkeypatch.setattr(source_hash, "LINK_HASH_TIMEOUT_SECONDS", 1.0)
+            real_hash_sources = source_hash.hash_sources
+            corpora_reached = 0
+
+            async def _counted(*arguments: object, **options: object) -> object:
+                nonlocal corpora_reached
+                corpora_reached += 1
+                return await real_hash_sources(*arguments, **options)  # type: ignore[arg-type]
+
+            class _StartedAtTheSecondCorpus(source_hash.HashBudget):
+                def remaining(self) -> float:
+                    if corpora_reached < 2:
+                        return 2 * WATCHDOG_SECONDS
+                    return super().remaining()
+
+            monkeypatch.setattr(source_hash, "hash_sources", _counted)
+            monkeypatch.setattr(source_hash, "HashBudget", _StartedAtTheSecondCorpus)
             real_check = source_hash._checked
             calls: list[str] = []
+            released = threading.Event()
+            ended_by_release: list[bool] = []
 
             def _check(root: Path, declared: str) -> object:
                 calls.append(declared)
                 if len(calls) == 2:
-                    time.sleep(10)
+                    ended_by_release.append(released.wait(timeout=2 * WATCHDOG_SECONDS))
                 return real_check(root, declared)
 
             monkeypatch.setattr(source_hash, "_checked", _check)
-            answered_at: dict[str, float] = {}
-
-            async def _the_search() -> groups.SearchResponse:
-                found = await _search(store_dir, db, config, "linked")
-                answered_at["search"] = time.monotonic()
-                return found
-
-            async def _another_request() -> None:
-                await asyncio.sleep(0.1)
-                await reporting.list_bases(store_dir, db, config, migrate=True)
-                answered_at["other"] = time.monotonic()
-
             started = time.monotonic()
-            response, _ = await asyncio.gather(_the_search(), _another_request())
-            searched_for = time.monotonic() - started
+            searching = asyncio.create_task(_search(store_dir, db, config, "linked"))
+            try:
+                await until(lambda: len(calls) == 2)
+                await asyncio.wait_for(
+                    reporting.list_bases(store_dir, db, config, migrate=True), WATCHDOG_SECONDS
+                )
+                other_answered_while_the_check_was_blocked = not ended_by_release
+                response = await asyncio.wait_for(searching, WATCHDOG_SECONDS)
+                searched_for = time.monotonic() - started
+            finally:
+                released.set()
+            await until(lambda: bool(ended_by_release))
         results = _results(response)
         assert results["a/a.md"]["source"] == {"path": "src/fresh.py", "state": "fresh"}
         assert results["b/b.md"]["source"]["state"] == "unverifiable"  # type: ignore[index]
         assert results["c/c.md"]["source"]["state"] == "unverifiable"  # type: ignore[index]
         assert len(calls) == 2, "the corpus after the spent budget ran no check"
         assert searched_for < 5, f"the blocked check was not abandoned: {searched_for:.3f}s"
-        assert answered_at["other"] < answered_at["search"], (
+        assert other_answered_while_the_check_was_blocked, (
             "no other request was answered while the check was blocked"
         )
+        assert ended_by_release == [True], "the check was released, not run out"

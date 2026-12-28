@@ -1,14 +1,17 @@
-"""A pytest plugin that stalls the whole test process, to check timing tests against
-`design/coding-standards.md` §4: a wall-clock bound must survive a stall of the process.
+"""A pytest plugin that stalls the whole test process, to check tests against what remains of
+`design/coding-standards.md` §4's exposure to a stall: a verdict must not move when every thread
+of the process is held up at once.
 
     PYTHONPATH=experiments .venv/bin/pytest -p stall_plugin --stall 0.75 --every 1.0 tests/...
 
 A thread holds the GIL in one C call for about `--stall` seconds, once every `--every` seconds, for
-each test, which stalls every other thread of the process — the event loop, `aiosqlite`'s worker
-and any meter alike — the way a loaded runner or a collection pause does. The call's length is
-calibrated on this host at start-up, so a hold is the same length on any machine. The first stall
-of each test starts at a random point in the cycle, since a test is vulnerable to a stall at some
-phases and not others, and a fixed phase probes only one; run a test several times to sample them.
+each test, which stalls every other thread of the process — the event loop and `aiosqlite`'s worker
+alike. A loaded runner does not: it deschedules one thread while another runs, which is why §4
+forbids a ceiling on elapsed time outright, and which this plugin cannot reproduce. The call's
+length is calibrated on this host before each test, so a hold is the same length on any machine.
+The first stall of each test starts at a random point in the cycle, since a test is vulnerable to
+a stall at some phases and not others, and a fixed phase probes only one; run a test several times
+to sample them.
 Keep the working directory off `PYTHONPATH`: `tests/test_spawned_interpreter.py` is red, correctly,
 while a checkout there shadows the install.
 
@@ -19,8 +22,7 @@ passed at `--stall 0.35 --every 0.6`. At that fixed phase ten runs of the four t
 rested on two timers' order passed every time; at a random phase, fifteen runs at `--stall 0.3
 --every 0.4` failed two of them as they stood at `8617308` — the lifecycle test twice, the
 diagnostics test once — and the rewritten four none in seventy-five, which is why the phase is
-sampled. `tests/loop_lateness.py`'s jitter threshold was chosen by the measurement its docstring
-records.
+sampled.
 """
 
 import random

@@ -1,4 +1,5 @@
-"""Another process's hold on a store, and a wait budget small enough to measure against.
+"""Another process's hold on a store, the wait budget a test sets, and the deadlines its waits are
+handed.
 
 Shared by the tests of `architecture.md` §Lifecycle's transaction rules. The other writer is a raw
 `sqlite3` connection, because what those rules defend against is a writer outside this process —
@@ -7,6 +8,7 @@ the indexer, a second service, an operator's shell — which no in-process lock 
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import sqlite3
 import time
@@ -19,7 +21,8 @@ import pytest
 
 from zikaron.core.records import memory as memory_records
 from zikaron.core.records.memory import EventRow
-from zikaron.core.store import ddl, transactions
+from zikaron.core.store import ddl, holders, pool, transactions
+from zikaron.core.store.deadline import Deadline
 from zikaron.service import event_writer, server
 from zikaron.service.context import ServiceContext
 
@@ -54,10 +57,6 @@ class ExternalWriter:
         if self._holding:
             self._connection.execute("ROLLBACK")
             self._holding = False
-
-    def release_after(self, seconds: float) -> None:
-        """Release the lock `seconds` from now, from the running loop."""
-        asyncio.get_running_loop().call_later(seconds, self.release)
 
     def commit_a_write(self) -> int:
         """Commit one row to a table of its own, waiting for the lock if another connection holds
@@ -128,6 +127,59 @@ async def until(predicate: Callable[[], bool]) -> None:
     async with asyncio.timeout(WATCHDOG_SECONDS):
         while not predicate():
             await asyncio.sleep(0.005)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Handed:
+    """One wait, the deadline it was handed, the task that waited, and when the spy saw it."""
+
+    wait: str
+    task: "asyncio.Task[object] | None"
+    deadline: Deadline
+    seen_at: float
+
+
+@contextlib.contextmanager
+def handed_deadlines(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Handed]]:
+    """Record the deadline each wait is handed: the connection's lock (`acquire`), the write
+    lock's poll (`poll`), a read-pool lease (`lease`) and the event writer (`write`).
+
+    The deadline is what decides when a wait ends, so a test asserts on it — that two waits share
+    one, or that its instant lies between two of the test's own readings — rather than on how long
+    the wait took, which a stall of the process lengthens."""
+    handed: list[Handed] = []
+
+    def note(wait: str, deadline: Deadline) -> None:
+        handed.append(Handed(wait, asyncio.current_task(), deadline, time.monotonic()))
+
+    real_acquire = holders.ConnectionHolder.acquire
+    real_poll = transactions._begin_immediate_by_polling
+    real_take = pool.ReadPool._take
+    real_write = event_writer.EventWriter.write
+
+    async def acquire(holder: holders.ConnectionHolder, deadline: Deadline) -> None:
+        note("acquire", deadline)
+        await real_acquire(holder, deadline)
+
+    async def poll(db: aiosqlite.Connection, deadline: Deadline) -> None:
+        note("poll", deadline)
+        await real_poll(db, deadline)
+
+    async def take(reads: pool.ReadPool, deadline: Deadline) -> aiosqlite.Connection:
+        note("lease", deadline)
+        return await real_take(reads, deadline)
+
+    async def write(
+        writer: event_writer.EventWriter, rows: Sequence[EventRow], *, deadline: Deadline, verb: str
+    ) -> None:
+        note("write", deadline)
+        await real_write(writer, rows, deadline=deadline, verb=verb)
+
+    monkeypatch.setattr(holders.ConnectionHolder, "acquire", acquire)
+    monkeypatch.setattr(transactions, "_begin_immediate_by_polling", poll)
+    monkeypatch.setattr(pool.ReadPool, "_take", take)
+    monkeypatch.setattr(event_writer.EventWriter, "write", write)
+    yield handed
 
 
 @contextlib.contextmanager

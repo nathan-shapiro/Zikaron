@@ -23,9 +23,8 @@ from typing import Final
 import aiosqlite
 import pytest
 
-from tests.contention_fixtures import call, error_of, external_writer
+from tests.contention_fixtures import WATCHDOG_SECONDS, call, error_of
 from tests.fake_encoder import FakeEncoder
-from tests.loop_lateness import loop_lateness
 from tests.service_fixtures import open_context
 from zikaron.core.retrieval import reads
 from zikaron.core.retrieval.retrieve import retrieve as real_retrieve
@@ -98,29 +97,31 @@ async def test_an_ample_deadline_behaves_as_a_push_always_has(
         assert await _surface_rows(ctx) == ["surface_call", "surface"]
 
 
-async def test_a_writers_hold_past_the_deadline_answers_deadline_passed_and_commits_nothing(
+async def test_a_deadline_inside_the_margin_answers_deadline_passed_before_the_model_is_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The read is refused nothing; its rows wait in the event writer only until the deadline less
-    the margin, and are withdrawn there. A wait that bound cuts is lateness, whenever the request
-    carries a deadline — decided by the bound, not by a second clock reading.
+    """The service waits for a caller only until its deadline less the margin, and a request whose
+    deadline is already that close answers `deadline_passed` without waiting for anything — before
+    the model is asked.
 
-    The margin is pinned at 300 ms here so the bound separates a wait that stops short of it from
-    one that waits to the deadline by far more than the host's scheduling jitter."""
-    monkeypatch.setattr(dispatch, "DEADLINE_MARGIN_MS", 300)
+    The margin and the deadline are both made long, a minute and thirty seconds, so the verdict is
+    the answer rather than its time: a version that ignored the margin would be thirty seconds
+    inside its deadline and answer a result. The budget is raised only so the bounds check admits a
+    deadline that far ahead. Withdrawing rows held at a writer's lock at that bound is the event
+    writer's own, `tests/test_event_writer.py`'s."""
+    monkeypatch.setattr(dispatch, "DEADLINE_MARGIN_MS", 60_000)
+    monkeypatch.setattr(ddl, "BUSY_TIMEOUT_MS", 60_000)
     async with open_context(tmp_path) as ctx:
         await _seeded(ctx)
         await ctx.events.flushed()
-        with external_writer(ctx.store.path) as writer:
-            writer.hold()
-            async with loop_lateness() as lateness:
-                started = time.monotonic()
-                answered = await call(
-                    ctx, "memory_surface", {"prompt": "proto", "deadline_at_ms": _deadline_in(0.6)}
-                )
-                elapsed = time.monotonic() - started
+        assert isinstance(ctx.encoder, FakeEncoder)
+        embedded_before = len(ctx.encoder.embedded)
+        answered = await asyncio.wait_for(
+            call(ctx, "memory_surface", {"prompt": "proto", "deadline_at_ms": _deadline_in(30)}),
+            WATCHDOG_SECONDS,
+        )
         assert error_of(answered) == (_DEADLINE_PASSED, {"verb": "surface"}), answered
-        assert elapsed - lateness.seconds < 0.45, (elapsed, lateness)
+        assert len(ctx.encoder.embedded) == embedded_before
         assert await _surface_rows(ctx) == []
 
 

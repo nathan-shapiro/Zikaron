@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.loop_lateness import thread_lateness
+from tests.clock_doubles import SteppedClock
 from tests.service_fixtures import open_context
 from zikaron.service import lifecycle, ownership, server
 
@@ -192,17 +192,20 @@ def test_a_child_still_alive_at_the_deadline_ends_the_poll_as_a_plain_connection
 ) -> None:
     """The deadline is the only bound on a start that neither answers nor exits, and it holds the
     start-if-absent lock until then. It is told from a start that failed by the exception's type,
-    so `zikaron init` advises a retry for this one and the log for that one."""
-    monkeypatch.setattr(lifecycle, "_HEALTH_POLL_DEADLINE_SECONDS", 0.3)
+    so `zikaron init` advises a retry for this one and the log for that one.
+
+    `lifecycle`'s clock is the test's, moved only by the poll's own sleep, so the poll ends at its
+    deadline after an exact number of attempts; a poll that ignored the deadline would read or
+    sleep past it, and the clock fails the test there, since nothing could interrupt it."""
+    monkeypatch.setattr(lifecycle, "_HEALTH_POLL_DEADLINE_SECONDS", 1.0)
+    monkeypatch.setattr(lifecycle, "_HEALTH_POLL_INTERVAL_SECONDS", 0.25)
+    monkeypatch.setattr(lifecycle, "time", SteppedClock(limit=1.0))
     alive = unittest.mock.create_autospec(subprocess.Popen, instance=True)
     alive.poll.return_value = None
-    with thread_lateness() as lateness:
-        started = time.monotonic()
-        with pytest.raises(ConnectionError) as raised:
-            lifecycle._poll_until_reachable(socket_dir / "test.sock", child=alive)
-        elapsed = time.monotonic() - started
+    with pytest.raises(ConnectionError) as raised:
+        lifecycle._poll_until_reachable(socket_dir / "test.sock", child=alive)
     assert not isinstance(raised.value, lifecycle.StartFailedError)
-    assert elapsed - lateness.seconds < 2.0, (elapsed, lateness)
+    assert alive.poll.call_count == 4, "one poll at each of 0, 0.25, 0.5 and 0.75 seconds"
 
 
 class TestOnlyTheSocketThisProcessBoundIsRemoved:

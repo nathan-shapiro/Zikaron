@@ -20,7 +20,6 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from tests.loop_lateness import loop_lateness
 from zikaron.mcp.connection import ServiceConnection
 from zikaron.service import lifecycle
 
@@ -181,33 +180,38 @@ async def test_a_request_waiting_out_real_store_contention_still_succeeds(
     db_path = store_dir / "memory.db"
 
     lock_acquired = asyncio.Event()
+    request_started = asyncio.Event()
 
-    async def _hold_the_write_lock_for(seconds: float) -> None:
+    async def _hold_the_write_lock_past_the_requests_start(seconds: float) -> None:
         async with aiosqlite.connect(db_path) as holder:
             await holder.execute("BEGIN IMMEDIATE")
             await holder.execute(
                 "INSERT INTO meta (key, value) VALUES ('probe', 'holding the write lock')"
             )
             lock_acquired.set()
+            await request_started.wait()
             await asyncio.sleep(seconds)
             await holder.rollback()
 
-    hold_seconds = 2.0
-    holder_task = asyncio.create_task(_hold_the_write_lock_for(hold_seconds))
+    # A second past the request's start, plus a margin, so the write cannot finish before the
+    # release however the two are scheduled; the release must still reach the service inside its
+    # real five-second budget, which a test cannot lengthen in another process.
+    hold_seconds = 1.5
+    holder_task = asyncio.create_task(_hold_the_write_lock_past_the_requests_start(hold_seconds))
     # Wait for `BEGIN IMMEDIATE` to have genuinely committed the lock acquisition, rather than a
     # fixed sleep guessing how long that takes — the property under test is "does the MCP request
     # survive waiting out contention already in progress," and a request that raced the holder to
     # acquire the lock first would not be testing that at all.
     await asyncio.wait_for(lock_acquired.wait(), timeout=5.0)
 
-    async with loop_lateness() as lateness:
-        started = time.monotonic()
-        response = await connection.request(
-            "memory_remember",
-            {"gist": "written while another connection held the lock", "content": "content"},
-            envelope=connection.envelope(kind="mcp"),
-        )
-        elapsed = time.monotonic() - started
+    started = time.monotonic()
+    request_started.set()
+    response = await connection.request(
+        "memory_remember",
+        {"gist": "written while another connection held the lock", "content": "content"},
+        envelope=connection.envelope(kind="mcp"),
+    )
+    elapsed = time.monotonic() - started
 
     await holder_task
 
@@ -215,9 +219,4 @@ async def test_a_request_waiting_out_real_store_contention_still_succeeds(
     assert elapsed > 1.0, (
         "the request must have genuinely waited past the old 1 s connect-phase timeout, or this "
         "test cannot tell the fix apart from a lock the request happened not to contend on"
-    )
-    assert elapsed - lateness.seconds < hold_seconds + 2.0, (
-        f"the request took {elapsed:.1f}s, {lateness.seconds:.1f}s of it this loop's lateness — "
-        f"suspiciously long for a lock held only {hold_seconds}s, suggesting it waited out the "
-        "service's own wait budget instead of the holder releasing when expected"
     )

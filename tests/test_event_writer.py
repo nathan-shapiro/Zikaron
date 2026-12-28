@@ -27,11 +27,11 @@ from tests.contention_fixtures import (
     error_of,
     event_batches,
     external_writer,
+    handed_deadlines,
     patch_budget,
     until,
 )
 from tests.fake_encoder import FakeEncoder
-from tests.loop_lateness import loop_lateness
 from tests.service_fixtures import open_context
 from zikaron.core.clock import timestamp
 from zikaron.core.errors import ErrorCode, ZikaronError
@@ -718,10 +718,11 @@ async def test_a_connection_the_primitive_closed_ends_the_task(
             await asyncio.wait_for(queued, _WATCHDOG_SECONDS)
         assert refused.value.code is ErrorCode.STORE_BUSY
         await asyncio.wait_for(flushed, _WATCHDOG_SECONDS)
-        await asyncio.wait_for(ctx.events.flushed(), 1.0)
+        await asyncio.wait_for(ctx.events.flushed(), _WATCHDOG_SECONDS)
         with pytest.raises(ZikaronError) as later:
             await asyncio.wait_for(
-                ctx.events.write((_call_row(),), deadline=lasting, verb="later"), 1.0
+                ctx.events.write((_call_row(),), deadline=lasting, verb="later"),
+                _WATCHDOG_SECONDS,
             )
         assert later.value.code is ErrorCode.STORE_BUSY
         ctx.events.post(_call_row())
@@ -751,22 +752,40 @@ async def test_close_gives_what_is_queued_one_budget_however_many_batches_it_tak
 ) -> None:
     """A batch already waiting for a held lock when `close` is called, and one queued behind it,
     end within one budget of the call rather than one each: the budget a successor waits out
-    (`ownership.PREDECESSOR_WAIT_SECONDS`) is sized on that."""
-    budget_ms = 400
+    (`ownership.PREDECESSOR_WAIT_SECONDS`) is sized on that.
+
+    The batch behind is handed the closing budget `close` stamps, and that stamp is bracketed: one
+    budget after a reading taken before the call, and one budget after a reading taken once `close`
+    has run to its first `await`. The budget is long and the lock is released only then, so the
+    in-flight batch cannot end before the stamp, the batch behind is always taken after it, and
+    nothing has to expire."""
+    budget_ms = int(2 * _WATCHDOG_SECONDS * 1000)
     patch_budget(monkeypatch, budget_ms)
     async with open_context(tmp_path) as ctx:
         writer = await EventWriter.open(ctx.store.path)
-        with _batches(monkeypatch) as batches, external_writer(ctx.store.path) as holder:
+        with (
+            _batches(monkeypatch) as batches,
+            handed_deadlines(monkeypatch) as handed,
+            external_writer(ctx.store.path) as holder,
+        ):
             holder.hold()
             writer.post(_call_row("in-flight"))
             await _until(lambda: len(batches) == 1)
             writer.post(_call_row("behind"))
-            async with loop_lateness() as lateness:
-                started = time.monotonic()
-                await writer.close()
-                elapsed = time.monotonic() - started
+            started = time.monotonic()
+            closing = asyncio.create_task(writer.close())
+            await asyncio.sleep(0)
+            stamped_by = time.monotonic()
+            holder.release()
+            await asyncio.wait_for(closing, _WATCHDOG_SECONDS)
         assert len(batches) == 2
-        assert elapsed - lateness.seconds <= 1.5 * budget_ms / 1000, (elapsed, lateness)
+        stamp = writer._closing
+        assert stamp is not None
+        budget = budget_ms / 1000
+        assert started + budget <= stamp.at <= stamped_by + budget, (started, stamp, stamped_by)
+        (in_flight, behind) = [one for one in handed if one.wait == "acquire"]
+        assert behind.deadline is stamp, (behind, stamp)
+        assert in_flight.deadline.at <= stamp.at, (in_flight, stamp)
 
 
 async def test_a_batch_that_fails_with_a_cancelled_flush_in_it_leaves_the_writer_running(

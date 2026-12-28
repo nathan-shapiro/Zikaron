@@ -95,13 +95,17 @@ async def test_a_holder_stepping_down_stops_naming_itself_but_keeps_the_store(
 
 
 async def test_a_holder_still_here_renews_its_stamp(socket_dir: Path) -> None:
+    """Aged ten minutes, the stamp must read as renewed: under half its aging, which a stall of the
+    process cannot cross and an unrenewed stamp cannot meet. A reading taken before the renewal
+    would not do as the lower bound, since the kernel stamps from a coarser clock than the one
+    `time.time()` reads, and the stamp can come out earlier than it."""
     sock_path = socket_dir / "test.sock"
     lock = paths.service_lock_path(sock_path)
     async with ownership.holding_the_store(sock_path) as hold:
         long_ago = time.time() - 600.0
         os.utime(lock, (long_ago, long_ago))
         hold.still_here()
-        assert time.time() - lock.stat().st_mtime < 5.0
+        assert time.time() - lock.stat().st_mtime < 300.0
 
 
 def test_a_live_holder_renews_its_stamp_well_inside_the_stalled_bound() -> None:

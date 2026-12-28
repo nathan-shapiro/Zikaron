@@ -11,7 +11,6 @@ the scan starts, and what is under test is the acquisition inside it.
 """
 
 import asyncio
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,7 +19,6 @@ import aiosqlite
 import pytest
 
 from tests.knowledge_fixtures import Corpus, add_request, build_settings, open_corpus
-from tests.loop_lateness import loop_lateness
 from zikaron.core.knowledge import disposal, lock, scan
 from zikaron.core.knowledge.database import KnowledgeDatabase
 from zikaron.core.knowledge.errors import IndexerBusyError
@@ -89,7 +87,9 @@ async def test_a_build_arriving_during_the_winners_index_phase_is_refused_at_onc
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The fast read refuses a live holder without waiting. Opening `IMMEDIATE` on every
-    acquisition would wait out the winner's current transaction instead."""
+    acquisition would wait out the winner's current transaction instead, which the winner holds
+    until after the second build has answered — so that version waits out its busy timeout and ends
+    `database is locked`, not `IndexerBusyError`."""
     async with _corpus(tmp_path) as corpus:
         real_run = disposal.run
         indexing = asyncio.Event()
@@ -105,11 +105,7 @@ async def test_a_build_arriving_during_the_winners_index_phase_is_refused_at_onc
         monkeypatch.setattr(disposal, "run", held_index_phase)
         winner = asyncio.create_task(_scan(corpus))
         await indexing.wait()
-        async with loop_lateness() as lateness:
-            started = time.monotonic()
-            with pytest.raises(IndexerBusyError):
-                await _scan(corpus)
-            elapsed = time.monotonic() - started
+        with pytest.raises(IndexerBusyError):
+            await _scan(corpus)
         release.set()
         await winner
-        assert elapsed - lateness.seconds < 0.5, (elapsed, lateness)

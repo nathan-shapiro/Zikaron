@@ -16,10 +16,10 @@ for a `memory_remember` that is durably in the store, the agent would retry, and
 gain a duplicate.
 """
 
+import asyncio
 import inspect
 import json
 import logging
-import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -29,8 +29,8 @@ from typing import Final
 import aiosqlite
 import pytest
 
+from tests.contention_fixtures import WATCHDOG_SECONDS, patch_budget
 from tests.knowledge_fixtures import stub_spawn
-from tests.loop_lateness import loop_lateness
 from tests.served_group_fixtures import (
     CONSOLIDATOR,
     write_anchored_pair,
@@ -58,10 +58,6 @@ from zikaron.service import paths as service_paths
 from zikaron.service.access_log import AccessLog
 from zikaron.service.context import ServiceContext
 from zikaron.service.event_writer import EventWriter
-
-#: The bound `tests/test_knowledge_counters.py` uses for the same claim: a write that declines to
-#: wait must return in a fraction of the timeout it is declining, not merely faster than it.
-_NO_WAIT_BOUND_SECONDS: Final = ddl.BUSY_TIMEOUT_MS / 5_000
 
 
 @pytest.fixture(autouse=True)
@@ -540,7 +536,7 @@ def test_recording_a_call_posts_its_row_and_returns_without_waiting() -> None:
 
 
 async def test_a_knowledge_list_under_a_held_lock_answers_at_once_and_its_row_lands_after(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`knowledge_list` specifically, and the choice of verb is the whole test.
 
@@ -553,19 +549,19 @@ async def test_a_knowledge_list_under_a_held_lock_answers_at_once_and_its_row_la
 
     The row waits in the event writer's queue instead of being dropped, and lands once the lock is
     released: a lock held for less than a batch's budget costs the log nothing.
+
+    The lock is held until the call has answered, and the budget is set past the watchdog, so a
+    call that waited for its row would wait for a lock released only after it answers: a hang the
+    watchdog ends, rather than a slow answer only a ceiling on its time could tell apart.
     """
+    patch_budget(monkeypatch, int(2 * WATCHDOG_SECONDS * 1000))
     async with open_context(tmp_path) as ctx:
         control = await server._handle_line(ctx, _line("knowledge_list", {}))
         rows_before = len(await _call_rows(ctx))
-        async with _write_lock_held(ctx), loop_lateness() as lateness:
-            started = time.perf_counter()
+        async with _write_lock_held(ctx), asyncio.timeout(WATCHDOG_SECONDS):
             answered = await server._handle_line(ctx, _line("knowledge_list", {}))
-            elapsed = time.perf_counter() - started
         assert answered == control, "the queued row changed the line a caller reads"
         assert len(await _call_rows(ctx)) == rows_before + 1, "a row queued behind a lock was lost"
-    assert elapsed - lateness.seconds < _NO_WAIT_BOUND_SECONDS, (
-        f"it waited {elapsed:.3f}s for the lock, {lateness.seconds:.3f}s of it the loop's lateness"
-    )
 
 
 async def test_a_call_still_answers_when_its_row_s_batch_fails(
