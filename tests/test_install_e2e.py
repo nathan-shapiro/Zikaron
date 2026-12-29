@@ -355,8 +355,8 @@ async def test_a_clean_install_does_write_pull_push_and_a_consolidation_run(reap
                 "zikaron_memory_promote",
                 {
                     "group_id": group["group_id"],
-                    "gist": group["journal_entries"][0]["gist"],
-                    "content": group["journal_entries"][0]["content"],
+                    "updated_gist": group["journal_entries"][0]["gist"],
+                    "updated_content": group["journal_entries"][0]["content"],
                     "absorb": absorb,
                 },
             )

@@ -215,7 +215,12 @@ gain.
   is rung 1 of both validation ladders and so precedes existence, version and receipt anyway. Embedding is
   outside for a different reason: a cold fastembed call is ~780 ms (D22), and holding SQLite's single write
   lock across it would make every concurrent writer's wait for the lock a function of model-load time. Nothing
-  is staged before `BEGIN`, so a failure before it loses nothing.
+  is staged before `BEGIN`, so a failure before it loses nothing. **One form reads the store first**: a
+  consolidator's `promote` that gives one half of a single entry's prose and keeps the other, whose record
+  is composed from the entry's committed prose on a pool lease before its preflight runs, and written only
+  at the version that read saw (`architecture.md`, the `zikaron_memory_promote` entry). The preflight itself
+  stays a pure function of the prose it is handed; and a bound broken by the half kept is held to rung 6½,
+  not raised here.
 - **`memory_fts` is resynced with the explicit `'delete'` command carrying the *pre-write* values, not with
   `DELETE FROM memory_fts WHERE rowid = ?`.** Both forms work in isolation; only one composes with the
   validation ladder. The plain `DELETE` on an external-content table reads the **content table** to find the

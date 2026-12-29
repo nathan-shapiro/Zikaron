@@ -28,7 +28,7 @@ from zikaron.core.consolidation.payload import (
     RunDone,
     ServedGroup,
 )
-from zikaron.core.consolidation.verbs import discard, merge, promote
+from zikaron.core.consolidation.verbs import Composed, HalfUpdate, compose, discard, merge, promote
 from zikaron.core.errors import ErrorCode, ZikaronError
 from zikaron.core.events import ClientKind
 from zikaron.core.records.memory import Rewrite
@@ -341,36 +341,46 @@ async def consolidator_promote(
 ) -> PromotedResult | GroupConflictResult:
     """`memory_apply_promote(group_id, gist?, content?, absorb) -> Promoted | GroupConflict`.
 
-    `gist` and `content` come together or not at all; neither, with one `absorb` row, promotes it
-    in place by reference. That form's first encoder call — the stored gist's token count — falls
-    inside the transaction, so it waits for the model's load first, as `next_group` does.
+    With one `absorb` row a `null` half is the entry's own: neither given promotes it in place by
+    reference, and one given makes a record of it and the entry's other half, composed here from a
+    read before the transaction. With two or more rows both are required. By reference the first
+    encoder call — the stored gist's token count — falls inside the transaction, so it waits for
+    the model's load first, as `next_group` does.
     """
     gist = optional_str(params, "gist")
     content = optional_str(params, "content")
-    rewrite: Rewrite | None
+    group_id = require_str(params, "group_id")
+    absorb = _absorb_list(params)
+    rewrite: Rewrite | Composed | None
     if gist is not None and content is not None:
         rewrite = Rewrite(gist=gist, content=content)
-    elif gist is None and content is None:
-        rewrite = None
-    else:
+    elif len(absorb) > 1 and gist is None and content is None:
+        raise ZikaronError(
+            ErrorCode.BOUNDS,
+            field="absorb",
+            limit="one row unless gist and content are both given",
+            actual=len(absorb),
+        )
+    elif len(absorb) > 1:
         raise ZikaronError(
             ErrorCode.BOUNDS,
             field="gist" if gist is None else "content",
-            limit="given with the other, or both omitted",
+            limit="given with the other when absorb names two or more rows",
             actual=None,
         )
-    group_id = require_str(params, "group_id")
-    absorb = _absorb_list(params)
-    if rewrite is None:
-        if len(absorb) > 1:
-            raise ZikaronError(
-                ErrorCode.BOUNDS,
-                field="absorb",
-                limit="one row when gist and content are omitted",
-                actual=len(absorb),
-            )
+    elif gist is None and content is None:
+        rewrite = None
         if ctx.encoder_load is not None:
             await asyncio.to_thread(ctx.encoder_load.failure)
+    elif absorb:
+        rewrite = await compose(
+            ctx.store.pool,
+            update=HalfUpdate(gist=gist, content=content),
+            absorbed=absorb[0],
+            call=_consolidation_call(ctx, envelope),
+        )
+    else:
+        rewrite = Composed(prepared=None, refusal=None)
     outcome = await promote(
         db,
         group_id=group_id,

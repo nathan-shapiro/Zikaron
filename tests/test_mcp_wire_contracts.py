@@ -222,9 +222,21 @@ async def test_each_primary_tool_sends_its_exact_wire_method_and_params(
         ),
         _ToolCase(
             "zikaron_memory_promote",
-            {"group_id": "g1", "gist": "g", "content": "c", "absorb": []},
+            {"group_id": "g1", "updated_gist": "g", "updated_content": "c", "absorb": []},
             "memory_apply_promote",
             {"group_id": "g1", "gist": "g", "content": "c", "absorb": []},
+        ),
+        _ToolCase(
+            "zikaron_memory_promote",
+            {"group_id": "g1", "updated_gist": "g", "absorb": []},
+            "memory_apply_promote",
+            {"group_id": "g1", "gist": "g", "content": None, "absorb": []},
+        ),
+        _ToolCase(
+            "zikaron_memory_promote",
+            {"group_id": "g1", "updated_content": "c", "absorb": []},
+            "memory_apply_promote",
+            {"group_id": "g1", "gist": None, "content": "c", "absorb": []},
         ),
         _ToolCase(
             "zikaron_memory_promote",
@@ -234,7 +246,7 @@ async def test_each_primary_tool_sends_its_exact_wire_method_and_params(
         ),
         _ToolCase(
             "zikaron_memory_promote",
-            {"group_id": "g1", "gist": None, "content": None, "absorb": []},
+            {"group_id": "g1", "updated_gist": None, "updated_content": None, "absorb": []},
             "memory_apply_promote",
             {"group_id": "g1", "gist": None, "content": None, "absorb": []},
         ),
@@ -273,6 +285,34 @@ async def test_each_consolidator_write_tool_sends_its_exact_apply_prefixed_wire_
     assert method == case.expected_method
     assert params == case.expected_params
     assert kind == "consolidator"
+
+
+@pytest.mark.parametrize(
+    "old_names",
+    [
+        {"gist": "g", "content": "c"},
+        {"gist": "g"},
+        {"content": "c"},
+    ],
+)
+async def test_promote_refuses_the_old_parameter_names_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_names: dict[str, object]
+) -> None:
+    """A consolidator prompt older than the rename names `gist` and `content`. Dropped instead of
+    refused, a one-row call would go out with both `null` — a promotion by reference that discards
+    the text it was handed and answers success."""
+    plan_response: dict[str, object] = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"run_id": "r1", "status": "active"},
+    }
+    client, calls = await _client_for("consolidator", tmp_path, monkeypatch, plan_response)
+    async with client:
+        with pytest.raises(ToolError):
+            await client.call_tool(
+                "zikaron_memory_promote", {"group_id": "g1", "absorb": [], **old_names}
+            )
+    assert [call for call in calls if call[0] != "memory_plan_groups"] == []
 
 
 async def test_the_knowledge_response_cap_is_denominated_as_the_transport_delivers(

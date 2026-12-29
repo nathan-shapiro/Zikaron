@@ -4,8 +4,10 @@ Usage:
     .venv/bin/python -I experiments/m47_consolidator_transcripts.py <session transcript directory>
     .venv/bin/python -I experiments/m47_consolidator_transcripts.py <directory> \
         --entry <uuid prefix> --consolidator <agent id prefix>
+    .venv/bin/python -I experiments/m47_consolidator_transcripts.py <directory> \
+        --reference <M47's run directory> <the retyping run's directory>
 
-For `design/build-plan.md` §M47. The directory is a session's own, as
+For `design/build-plan.md` §M47 and §M48. The directory is a session's own, as
 `~/.claude/projects/<project>/<session id>/`, whose `subagents/` holds one transcript per subagent
 beside a `.meta.json` naming its `agentType`; every `zikaron-consolidator` there is read. Each tool
 call is counted once by its id, and each request once by its message id, since a transcript records
@@ -14,20 +16,29 @@ a block more than once.
 Per consolidator it prints its requests, peak context and token totals, each compaction and the
 first Zikaron call after it, the `remaining_groups` it was first and last served, its merges, how
 many spill files it read that could not be put back together and how many transcript lines did not
-parse, and its single-entry promotions split — in place (the answer's uuid is the entry's), gist
-kept and content changed, gist changed, refused, and record not found — with the characters the
-in-place calls carried. For every
-promotion by reference (one `absorb` row, no gist and no content) it answers whether the entry's
-text was **in context**, by M47's definition: the entry's record as this consolidator was served it
-at the call's `expected_version` — taken from its own `zikaron_memory_next_group` results, conflict
-responses and reads of spill files, never from the store — has its gist and its content each appear
-whole, after JSON unescaping, in some tool result before the call, with no compaction between the
-latest such result and the call. There are three answers: *in context*; *undetermined*, where a
-compaction separates them from the call; and *not in context*, where no tool result before the call
-carries them — said with its reason when this consolidator was never served a record of that entry
-at that version, the case of an entry named from `remaining_uuids` alone. Each such line also says
-whether the call landed in place or was refused, since only a call that landed can fail the
-condition.
+parse, and its single-entry promotions split by what each passed — neither (by reference); the
+gist alone; the content alone; both, each changed; a half passed byte-identical to the served
+record's, beside one changed or alone; both unchanged; a call spelled with M47's names, which M48's
+tool refuses at its boundary; refused by the ladder; and record not found — with the characters
+each carried. A call's halves are read under either spelling, `updated_gist` and
+`updated_content` or `gist` and `content`. For every call that landed and omitted a half —
+whatever row it is counted in, a half passed unchanged beside an omitted one and an entry never
+served included — it answers whether the entry's text was **in context**, by M47's definition:
+the entry's record as this consolidator was served it at the call's `expected_version` — taken
+from its own `zikaron_memory_next_group` results, conflict responses and reads of spill files,
+never from the store — has its gist and its content each appear whole, after JSON unescaping, in
+some tool result before the call, with no compaction between the latest such result and the call.
+There are three answers: *in context*; *undetermined*, where a compaction separates them from the
+call; and *not in context*, where no tool result before the call carries them — said with its
+reason when this consolidator was never served a record of that entry at that version, the case of
+an entry named from `remaining_uuids` alone. A call the ladder refused wrote nothing, so it is
+counted and not answered: only a call that landed can fail the condition.
+
+With `--reference`, it derives M48's reference set from two session directories — entries M47's
+run promoted by reference that the retyping run promoted alone with the gist kept byte for byte and
+the content changed — and prints its uuid prefixes and, for each consolidator read and then for
+the run over all of them, its size, how many of the set were promoted alone, and how many of those
+kept the content byte for byte, by prefix.
 
 With `--entry` and `--consolidator`, it asks that question of one entry in one consolidator's
 transcript, through the same function: at the first write call naming the entry there, at that
@@ -219,7 +230,114 @@ def _first_zikaron_call_after(transcript: Transcript, boundary: int) -> str:
     return "none"
 
 
-def report(transcript: Transcript) -> None:
+#: A call M48's tool refused at its boundary for naming `gist` or `content`, which it no longer
+#: has: FastMCP's validation answers `Unexpected keyword argument` before any request is sent.
+_OLD_NAMES = re.compile(r"unexpected_keyword_argument")
+
+KINDS = (
+    "by reference",
+    "gist alone",
+    "content alone",
+    "both, each changed",
+    "a half passed unchanged",
+    "both unchanged",
+    "old names",
+    "refused",
+    "record not found",
+)
+
+
+@dataclass
+class Promotion:
+    """One single-entry `zikaron_memory_promote` call, classified by what it passed."""
+
+    uuid: str
+    version: int
+    position: int
+    kind: str
+    characters: int
+    landed: bool
+    content_kept: bool
+    keeps_stored: bool
+
+
+def _halves(arguments: dict[str, object]) -> tuple[object, object]:
+    """A call's gist and content under either spelling — M48's `updated_*`, or M47's names."""
+    return (
+        arguments.get("updated_gist", arguments.get("gist")),
+        arguments.get("updated_content", arguments.get("content")),
+    )
+
+
+def promotions(transcript: Transcript, records: Records) -> list[Promotion]:
+    """Every single-entry promotion this consolidator made, against the record it was served."""
+    found: list[Promotion] = []
+    for call in transcript.calls:
+        absorb = call.arguments.get("absorb")
+        if call.name != "zikaron_memory_promote" or not isinstance(absorb, list) or len(absorb) != 1:
+            continue
+        uuid, version = str(absorb[0]["uuid"]), int(absorb[0]["expected_version"])
+        gist, content = _halves(call.arguments)
+        characters = len(str(gist or "")) + len(str(content or ""))
+        landed = '"uuid"' in call.result and '"conflict"' not in call.result
+        served = records.get((uuid, version))
+        old_keys = "gist" in call.arguments or "content" in call.arguments
+        if call.failed and old_keys and _OLD_NAMES.search(call.result):
+            kind = "old names"
+        elif not landed:
+            kind = "refused"
+        elif gist is None and content is None:
+            kind = "by reference"
+        elif served is None:
+            kind = "record not found"
+        else:
+            unchanged = [
+                given == own for given, own in zip((gist, content), served) if given is not None
+            ]
+            if all(unchanged) and len(unchanged) == 2:
+                kind = "both unchanged"
+            elif any(unchanged):
+                kind = "a half passed unchanged"
+            elif len(unchanged) == 2:
+                kind = "both, each changed"
+            else:
+                kind = "gist alone" if gist is not None else "content alone"
+        content_kept = landed and (
+            content is None or (served is not None and content == served[1])
+        )
+        keeps_stored = landed and (gist is None or content is None)
+        found.append(
+            Promotion(
+                uuid, version, call.position, kind, characters, landed, content_kept, keeps_stored
+            )
+        )
+    return found
+
+
+def reference_set(m47_run: Path, retyping_run: Path) -> set[str]:
+    """M48's reference set: entries M47's run promoted by reference that the retyping run
+    promoted alone with the gist kept byte for byte and the content changed."""
+    by_reference: set[str] = set()
+    for transcript in map(read_transcript, consolidator_transcripts(m47_run)):
+        records, _ = served_records(transcript)
+        by_reference |= {
+            p.uuid for p in promotions(transcript, records) if p.kind == "by reference"
+        }
+    content_changed: set[str] = set()
+    for transcript in map(read_transcript, consolidator_transcripts(retyping_run)):
+        records, _ = served_records(transcript)
+        for p in promotions(transcript, records):
+            served = records.get((p.uuid, p.version))
+            if p.landed and served is not None and not p.content_kept:
+                call = next(c for c in transcript.calls if c.position == p.position)
+                if _halves(call.arguments)[0] == served[0]:
+                    content_changed.add(p.uuid)
+    return by_reference & content_changed
+
+
+def report(transcript: Transcript, reference: set[str] | None = None) -> dict[str, bool]:
+    """Print one consolidator's figures, and return, for each entry of `reference` it promoted
+    alone, whether the content was kept byte for byte."""
     records, unparsed = served_records(transcript)
     remaining = [int(value) for _, text in transcript.results for value in _REMAINING.findall(text)]
     print(f"consolidator {transcript.agent_id[:8]}")
@@ -232,47 +350,31 @@ def report(transcript: Transcript) -> None:
     for boundary in transcript.compactions:
         print(f"  compaction; first Zikaron call after it: {_first_zikaron_call_after(transcript, boundary)}")
     merges = sum(1 for call in transcript.calls if call.name == "zikaron_memory_merge")
-    split = {
-        "in place": 0,
-        "gist kept, content changed": 0,
-        "gist changed": 0,
-        "refused": 0,
-        "record not found": 0,
-    }
-    in_place_characters = 0
-    by_reference: list[tuple[str, str]] = []
-    for call in transcript.calls:
-        absorb = call.arguments.get("absorb")
-        if call.name != "zikaron_memory_promote" or not isinstance(absorb, list) or len(absorb) != 1:
-            continue
-        key = (str(absorb[0]["uuid"]), int(absorb[0]["expected_version"]))
-        gist, content = call.arguments.get("gist"), call.arguments.get("content")
-        refused = '"uuid"' not in call.result or '"conflict"' in call.result
-        if gist is None and content is None:
-            # Only a call that landed can fail the operator's condition: one the ladder refused
-            # wrote nothing, whatever its text was in context or not.
-            outcome = "refused" if refused else "in place"
-            verdict = answer(transcript, records, key, call.position)
-            by_reference.append((key[0][:8], f"{verdict}, {outcome}"))
-        if refused:
-            split["refused"] += 1
-        elif f'"uuid":"{key[0]}"' in call.result.replace(" ", ""):
-            split["in place"] += 1
-            in_place_characters += len(str(gist or "")) + len(str(content or ""))
-        elif (served := records.get(key)) is None:
-            split["record not found"] += 1
-        elif served[0] == gist:
-            split["gist kept, content changed"] += 1
-        else:
-            split["gist changed"] += 1
+    found = promotions(transcript, records)
     print(
         f"  merges {merges}; spill files read but not parsed {unparsed}; "
         f"transcript lines not parsed {transcript.unparsed_lines}"
     )
-    print(f"  single-entry promotions {split}")
-    print(f"  in-place calls carried {in_place_characters:,} characters of prose")
-    for uuid, verdict in by_reference:
-        print(f"  by reference {uuid}: {verdict}")
+    print("  single-entry promotions, by what was passed: count (characters)")
+    for kind in KINDS:
+        of_kind = [p for p in found if p.kind == kind]
+        print(f"    {kind}: {len(of_kind)} ({sum(p.characters for p in of_kind):,})")
+    for p in found:
+        if p.keeps_stored:
+            verdict = answer(transcript, records, (p.uuid, p.version), p.position)
+            print(f"  {p.kind} {p.uuid[:8]}: {verdict}")
+    alone = {p.uuid: p.content_kept for p in found if p.landed and p.uuid in (reference or ())}
+    if reference is not None:
+        _print_reference(reference, alone, "  ")
+    return alone
+
+
+def _print_reference(reference: set[str], alone: dict[str, bool], indent: str) -> None:
+    kept = sorted(uuid[:8] for uuid, was_kept in alone.items() if was_kept)
+    print(
+        f"{indent}reference set {len(reference)}: promoted alone {len(alone)}, "
+        f"content kept byte for byte {len(kept)}: {' '.join(kept)}"
+    )
 
 
 def consolidator_transcripts(directory: Path) -> list[Path]:
@@ -309,13 +411,27 @@ def main() -> int:
     parser.add_argument("directory", type=Path)
     parser.add_argument("--entry")
     parser.add_argument("--consolidator")
+    parser.add_argument(
+        "--reference",
+        nargs=2,
+        type=Path,
+        metavar=("M47_RUN", "RETYPING_RUN"),
+        help="the session directories M48's reference set is derived from",
+    )
     arguments = parser.parse_args()
     transcripts = [read_transcript(path) for path in consolidator_transcripts(arguments.directory)]
     if arguments.entry and arguments.consolidator:
         print(ask(transcripts, arguments.entry, arguments.consolidator))
         return 0
+    reference = reference_set(*arguments.reference) if arguments.reference else None
+    if reference is not None:
+        print("reference set: " + " ".join(sorted(uuid[:8] for uuid in reference)))
+    run: dict[str, bool] = {}
     for transcript in transcripts:
-        report(transcript)
+        run |= report(transcript, reference)
+    if reference is not None and len(transcripts) > 1:
+        print("the run, over every consolidator read")
+        _print_reference(reference, run, "  ")
     return 0
 
 

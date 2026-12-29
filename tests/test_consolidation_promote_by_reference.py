@@ -277,16 +277,21 @@ async def _promote(ctx: ServiceContext, params: dict[str, object]) -> dict[str, 
         ({"gist": _A[0], "content": None}, "content"),
     ],
 )
-async def test_gist_and_content_come_together_or_not_at_all(
+async def test_gist_and_content_come_together_for_two_or_more_rows(
     tmp_path: Path, given: dict[str, object], field: str
 ) -> None:
+    """With one row a missing half is the entry's own; with two there is no entry to take it from,
+    so the half not given is `bounds`, before the store is consulted."""
     async with open_context(tmp_path) as ctx:
         group_id, uuid, version = await _served_entry(ctx)
         answer = await _promote(
             ctx,
             {
                 "group_id": group_id,
-                "absorb": [{"uuid": uuid, "expected_version": version}],
+                "absorb": [
+                    {"uuid": uuid, "expected_version": version},
+                    {"uuid": str(uuid4()), "expected_version": 1},
+                ],
                 **given,
             },
         )

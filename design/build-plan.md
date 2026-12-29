@@ -10732,6 +10732,242 @@ report in it opens `Run not finished`, the entry stays open for item 1 until one
 - Not grouping, sharding or `group_max`; not the run-token design `design/harness.md` names and
   declines.
 
+## M48 — Promotion keeps an entry's own prose unless the consolidator passes the half it changes
+
+Normative, written by the build: **`design/architecture.md`** — the `zikaron_memory_promote`
+entry under §"Consolidator tool surface (4 tools, separate agent)", rung 1 of the consolidator
+ladder under §"Validation precedence — fixed, because the order is observable" and its rung 6½,
+which comes to cover a composed record's kept gist, and §"Errors"' row for `bounds`;
+**`design/indexing.md`** §"Implementation constraints", whose "the preflight reads nothing from the
+store" this milestone makes untrue for one form; the consolidator's prompt in
+**`zikaron/install/assets.py`**; the promote tool's description in
+**`zikaron/mcp/consolidator.py`**; **`zikaron/core/consolidation/verbs.py`**'s module docstring,
+whose "Deciding it from a pre-transaction read would have been sound … but it buys nothing" is the
+road item 2 takes; **`zikaron/mcp/connection.py`**'s `REQUEST_TIMEOUT_SECONDS` comment, whose "The
+one call it does not cover" gains the composed promote; and every passage the done-when's sweep
+finds. **This brief specifies what each shipped text must carry; the final wording of the prompt's
+and the description's changes is memory-reviewer's, asked for before the build is reviewed and
+written to the build review's §"Wording"**, as M47's was.
+
+### What was found
+
+M47's live run (`research/m47-live-run.md` §2) promoted 44 entries in place by reference and
+carried no prose, each entry's text in the consolidator's context first — and kept all of them as
+written. Over the same rows of the same snapshot, the consolidator that retyped (`a25ec294`, the
+same model) had changed the content of 22 of those 44, mostly an instruction rephrased as an
+observation: "Re-check …" as what was opened, "Before quoting …" as what a saving depends on,
+"can" as "did". The authoring rule those edits apply — the content "written as an observation of
+what was learned here — not as an instruction", because "records phrased as orders get obeyed by
+agents with far less context than whoever wrote them" — is the condition the by-reference form
+states, and on those 22 entries it was read and not applied. The likely mechanism is the form's
+cost: keeping an entry as written became free while correcting a phrase in it still costs the
+whole entry retyped, gist and content, so the step at which a retyping consolidator rewrote a
+sentence on its way through is gone. Likely, not shown: the note says one run of each form cannot
+tell, and `a7e8d588`, retyping, changed no content of its 18.
+
+The operator's design (2026-12-29): promotion by reference keeps the entry's own prose **unless the
+consolidator passes `updated_gist` or `updated_content`**, named so that it can see it may rewrite,
+and the prompt has it apply the authoring rules to every entry it promotes, passing **only the half
+it actually changes** — *"we do not lose efficiency … when promotion is done verbatim"*. Gists were
+6% of what `a7e8d588` retyped in place and 10% of what `a25ec294` did, and contents the rest, so a
+gist corrected alone costs a tenth of what it did or less, and a verbatim promotion stays free.
+
+### What ships
+
+1. **The tool's prose parameters become `updated_gist` and `updated_content`.**
+   `zikaron_memory_promote(group_id, absorb, updated_gist?, updated_content?)`. The wire keeps
+   `gist` and `content`, with `null` meaning "the entry's own", so the service's method is unchanged
+   and every client older than this one keeps working against it.
+   - **One `absorb` row**: neither passed is M47's by-reference form, unchanged. **Either or both
+     passed** makes a new long-term record from what was passed and, for a half not passed, the
+     entry's own — the entry retired pointing at it, `created` and `absorbed` events as any
+     `new_row` promotion. A composed record byte-identical to the entry — a half passed unchanged —
+     is the in-place form, as the byte-identical spelling always has been.
+   - **Two or more `absorb` rows**: both required, as today; one or neither is `bounds`.
+   - **An empty `absorb`** is `not_in_group`, with or without a half, as every empty `absorb` is.
+   - `merge` is untouched: its `gist` and `content` keep their names and stay required.
+   - **The tool boundary refuses the old names.** An installed prompt older than this release names
+     `gist` and `content` to a tool whose schema has neither, which lasts from the day `main`
+     carries M48 until a project is re-installed, as M47's release note already asks. A call
+     spelled that way is refused at the boundary and sends no request, so the consolidator reads
+     the schema and goes on — it is never sent as a by-reference promotion that drops the text it
+     was handed.
+2. **The service composes; the client never does.** For a call with one `absorb` row and one half
+   passed, the passed half is held to its bounds first, at rung 1, independent of the store as rung
+   1 always is. The service then reads that row's committed gist, content and version **on a pool
+   lease released before the writer is taken**, as `next_group` plans from a snapshot — a bare read
+   on the writer outside a transaction would see another task's uncommitted rows
+   (`design/architecture.md` §"The service's connections: one writer, a read pool, one wait
+   budget") — so an exhausted pool answers `store_busy` as `next_group`'s does, and the lease's
+   wait budget is its own, ahead of the transaction's, accepted as a knowledge write's two are.
+   **Only if the version it read equals the version the call presents** does the service compose
+   the record and prepare it outside the transaction as any new record is, so embedding stays
+   outside the write lock (`design/indexing.md` §"Implementation constraints"). Any other read —
+   no row, or another version — prepares nothing, and the ladder answers it: an entry amended after
+   the consolidator was served is rung 4's conflict, as for every promotion. The ladder cannot
+   authorize a call the read did not match: a caller holds a receipt only for a version it was
+   shown, which was committed before it called, so the read saw that version or a later one — a
+   later one is rung 4's conflict, and a version it was never shown is rung 5's. A call authorized
+   with neither a preparation nor a held refusal raises, a state only a test that fabricates it
+   reaches. **A bound broken by the entry's own gist kept in a composed record is refused at rung
+   6½**, as the by-reference form's is: the preparation holds the refusal and prepares nothing
+   more, and the transaction raises it after the receipt. The read and the preparation precede
+   rung 2, so a refusal raised there would answer, for any row of the store named at its current
+   version, that it exists and what its gist counts — before the caller is shown to have been
+   handed it, which the ladder's order exists to prevent (D32: authorization runs first). Held to
+   6½, the count is disclosed only to a caller whose receipt passed, as rung 6½ already says.
+3. **The prompt asks for the check on every entry promoted alone, and an updated half only where the
+   check changes something.** It must carry: that **every rule of the authoring section** — the
+   gist's (a symptom with no verdict, its condition present), the content's (an observation, not an
+   order) and the secrets rule, named — applies to each half it keeps, whether or not it changes
+   the other; that a half is kept only from an entry whose text it has read in full — M47's
+   sentence, widened from the by-reference form to every kept half; that a half is passed **only
+   if it changes it**, in full, and that passing a half unchanged buys nothing and costs its
+   characters; and that neither passed, where the check changes nothing, costs nothing. Of the two
+   refusals M47's prompt tells apart: a gist limit named in a refusal now also comes from an
+   `updated_content` call that keeps the entry's own gist, whose remedy is to pass `updated_gist`
+   too; and an older server refusing a missing half is answered by passing both in full, the
+   entry's own text for the half not changed. A refusal names the wire's `gist` and `content`, so
+   the prompt says they are `updated_gist` and `updated_content`. The authoring section's "The one
+   gist you do not write is an entry's own, promoted in place" becomes untrue — an entry's own gist
+   is also kept by an `updated_content` call, in a new record — and is rewritten to name both, with
+   the gist rule applying in both.
+4. **The description says the same within its budget** (`tests/test_mcp_tool_descriptions.py`,
+   1,900 characters; M47's is 1,486): the two parameters, what omitting each means, that each is
+   passed only to change that half, the condition that the entry's text was read in full, and
+   **M34's condition, per half — a half is omitted only where the entry's own already satisfies the
+   authoring rules**, the one measured to bind only when the description carries it. The pin's
+   phrase "fits only an entry whose gist and content already satisfy" moves to the new wording
+   rather than being deleted. If both conditions and both parameters do not fit, the wording says
+   which sentence of M47's description pays.
+5. **`experiments/m47_consolidator_transcripts.py`** splits single-entry promotions by what was
+   passed — neither; `updated_gist` alone; `updated_content` alone; both, each changed; **a half
+   passed byte-identical to the served record's**, beside one changed or alone; and the
+   byte-identical spelling of both; and **a call spelled with the old names**, refused at the tool
+   boundary after sending its prose once for nothing, counted apart from the ladder's refusals —
+   with the characters each carried, and answers the in-context question for **every call that
+   keeps a stored half**, not only for the by-reference form: the consolidator keeps text it must
+   have read either way. **Given the two reference session directories** — M47's live run,
+   `1341c38b`, and the session `a25ec294` consolidated in, `86be0e2c` — **it derives the bar's
+   reference set**: entries `adb97c59` promoted by reference that `a25ec294` promoted alone **with
+   the gist kept byte for byte and the content changed**, each against the record that
+   consolidator was served — the script's *gist kept, content changed* row, which is how
+   `research/m47-live-run.md` counts its 22. It prints that size, 22, as a control, and for the
+   run under test prints how many of the set it promoted alone and how many of those kept the
+   content byte for byte. It reads a call's halves under both spellings, `gist` and `content` as
+   M47's calls name them and `updated_gist` and `updated_content` as this milestone's do, and two
+   controls show it: run on `1341c38b` it still prints `research/m47-live-run.md` §2's figures —
+   44 by reference with 0 characters, 44 / 0 / 0 in context, 15 more promotions alone — and on a
+   synthetic M48 session in the scratchpad, one call of each kind, it prints one in each row of the
+   split. A script reading only one spelling would find every M48 promotion by reference with no
+   prose — the first prediction confirmed and the content bar failed, by a bug.
+
+### Invariants and properties to cover
+
+- A by-reference promotion still writes no prose: the by-reference tests of M47's
+  `tests/test_consolidation_promote_by_reference.py` pass unchanged. Its
+  `test_gist_and_content_come_together_or_not_at_all`, which refuses one half with one row, moves
+  to two rows, where the refusal now lives, and the refusal's `limit` text says so.
+- `updated_gist` alone: a new record whose content is byte-identical to the entry's at the presented
+  version and whose gist is the one passed; the entry retired with `superseded_by` the new uuid;
+  `created` and `absorbed` events. The same for `updated_content` alone, with the entry's gist.
+- A half passed byte-identical to the entry's, the other omitted, is the in-place form.
+- **An entry amended after the consolidator was served** answers rung 4's conflict and writes
+  nothing, with the amendment made between the service's read and the transaction — asserted, not
+  argued. **A call the ladder authorizes with neither a preparation nor a held refusal raises**
+  and writes nothing, driven by a test that fabricates that state and says so.
+- With two `absorb` rows, one half or neither is `bounds`; with none, `not_in_group`; nothing is
+  written.
+- **A passed half over its bound is `bounds` whatever the store holds**: the same over-long
+  `updated_gist` is refused alike for a uuid with a row and one without.
+- The entry's own gist over a lowered bound, kept by an `updated_content` call, is refused at rung
+  6½ and no earlier: **the same call presenting the entry's current version with no receipt for
+  it** — the entry amended by a primary agent after the serve, its gist over the lowered bound —
+  answers `no_read_receipt` and names no count; a call with the receipt answers `bounds` with the
+  limit and the count and writes nothing; and the same call with `updated_gist` added at the same
+  `expected_version` then succeeds — the remedy item 3 teaches.
+- The wire: `updated_gist` alone sends `{"gist": <it>, "content": null}`, and the other cases
+  likewise; **a `zikaron_memory_promote` call carrying `gist` or `content` is refused and sends no
+  request** (`tests/test_mcp_wire_contracts.py`).
+- The shipped prompt and description carry item 3's and item 4's content, pinned as M47's wording
+  is (`tests/test_install_consolidation_loop_prose.py`), the changed blocks read from this
+  milestone's build review §"Wording".
+- Every red test is red under the mutation it names, run, not described: the kept half taken from
+  the passed half's field instead of the entry's; the read-version gate removed, so a call whose
+  read did not match prepares from it; the preparation's refusal of a kept gist raised at once
+  instead of at rung 6½; and the tool given `gist` and `content` parameters that it drops — the
+  failure item 1's refusal exists against, since the refusal itself is FastMCP's validation of the
+  tool's signature and no line of ours.
+
+### Done when
+
+- Everything above is built and `./check.sh` passes, with every new line under `zikaron/` executed
+  (`experiments/new_line_coverage.py`).
+- The snapshots under `tests/fixtures/installed/` and `tests/fixtures/kiro_artefacts.json` are
+  re-rendered; the sweep finds every passage that says promotion takes both halves or none, or that
+  a preflight reads nothing from the store, and makes it true.
+- **The live re-run**, operator-driven, since a consolidator's first read of a spill file asks for
+  permission and a headless run refuses the ask: the skill invoked once, in the operator's
+  interactive auto-mode session, on a fresh copy of
+  `~/ZikaronTesting/m47-memory-store-copy/memory.db` (the snapshot M47 ran on, 87 journal entries
+  open) in a project installed from this worktree — and, if a consolidator stops, every one the
+  loop spawns — its consolidator on Sonnet 5.5, the model of both runs it is read against.
+  Recorded in **`research/m48-live-run.md`** with the Claude Code version and the model, counts and
+  uuids only, the reference set's 22 uuid prefixes among them: `a25ec294`'s transcript is another
+  project's Claude Code session, kept only as long as that harness keeps it.
+- §M47's owed field reading is written to this milestone's forms, since both ship in one release:
+  `FINDINGS.md` §"Owed work" reads `~/Memory`'s next large consolidation for item 5's split, the
+  contents kept byte for byte that carry an instruction, and the gist bar below. The content bar
+  is the re-run's alone: its reference set is this snapshot's entries, none of them a journal
+  entry in `~/Memory` any more.
+
+### How we will know it worked
+
+Read from the re-run with item 5's script, against `adb97c59` (M47) and `a25ec294` (retyping, after
+the snapshot's 07:09:40Z).
+**The prediction**: verbatim promotions carry no prose; a corrected gist carries no content; every
+kept stored half was in context; and on the 22 entries whose content `a25ec294` changed, keeping
+the gist, and `adb97c59` kept whole — the reference set — the consolidator now changes the
+content of some, where `adb97c59` changed none.
+**The content bar, sized to the decision it forces.** Of the reference set's entries this run
+promotes alone, **more than half with the content kept byte for byte** — by reference, under
+`updated_gist` alone, or retyped identically — means item 3's ask has not brought the rewriting
+step back. A content correction still costs the content retyped, 90–94% of what the whole entry
+did, so on these entries the bar tests the prompt's check on every entry, not the parameters,
+which make a gist-only correction cost a tenth. The decision then goes to the operator before a
+release carries M47, with the count and that share beside it: keep the by-reference form, or
+withdraw it so that every promotion retypes. At half or under, it ships. One run per form decides
+it, since consolidators of one form vary widely (`a7e8d588` changed no content of 18, `a25ec294`
+137 of 211), and the bar is coarse for that reason.
+**The gist bar**, M47's, over **every gist kept as its entry wrote it** — in place, and in a new
+record under `updated_content` alone: read, more than one in five carrying a verdict or an order
+reopens the required gist with the operator.
+**Reported, not used as an indicator**: output tokens per group (`adb97c59` 1,341; `a25ec294` about
+2,950); item 5's split, its rows of halves passed unchanged and of calls spelled with the old names
+included — a nonzero count in either sends the wording it implicates back to memory-reviewer, item
+3's sentence on passing a half only when it changes or, for the old names, the prompt's statement
+of promote's parameters beside `merge`'s, since nothing in the mechanism is wrong when a
+consolidator overpays; by reading, how many contents kept byte for byte carry an instruction; and,
+by reading each content this run changed in a single-entry promotion against the entry's own, how
+many drop a fact, a condition or a specific — a number, a path, a command, an error string — or
+state the finding more weakly than the entry did (Q21's three scores), counts and uuid prefixes.
+A rewritten content becomes the live record and the entry is demoted, so a nonzero count goes to
+the operator beside the content bar's: both of the decisions a failed bar puts to him set how much
+gets rewritten.
+**A kept stored half not in context** — the operator's condition, failed — stops the build and goes
+to the operator, as in M47. That a composed record's kept half is the presented version's is the
+invariants' to show; no transcript can.
+
+### Scope fence
+
+- **Not a patch form.** A content corrected by a phrase still costs the content retyped in full;
+  `a25ec294`'s edits were phrase edits. If the re-run shows corrected contents dominating its output
+  tokens, a patch form is the next proposal, measured then.
+- **Not a required gist.** Passing `updated_gist` on every promotion would force every gist
+  through the authoring rule at about a tenth of the old cost; the operator chose to pass a half
+  only when it changes, and the gist bar above is what would reopen it.
+- Not `merge`; not the skill's loop; no schema, event or configuration change, so no version bump.
+
 ## Standing notes for whoever picks this up
 
 - **`shard_count` is flagged as possibly unnecessary** — a persisted count an invariant then polices, derivable
