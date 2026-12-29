@@ -217,8 +217,9 @@ async def test_an_explicit_plan_takes_over_a_live_run_held_by_another_worker(
     the decision: it answers whether a process exists, never whether a worker will progress, pid
     reuse can return a false alive, the service and client are not guaranteed a shared pid
     namespace, and whether a *cancelled* turn tears the client down is unmeasured. A human invoking
-    the skill a second time is the evidence that does exist, and it arrives here. Refusing would pin
-    the store for up to `run_lease` on a worker that has stopped.
+    the skill a second time, or the skill's loop spawning the next consolidator on the last one's
+    own report, is the evidence that does exist, and it arrives here. Refusing would pin the store
+    for up to `run_lease` on a worker that has stopped.
 
     The displaced run is closed **`taken_over`** rather than `abandoned`, which is the distinction
     that would otherwise be unrecoverable: a user retrying in one kiro session presents the *same*

@@ -162,7 +162,8 @@ class RunPhase(StrEnum):
     the two have different costs and would otherwise be indistinguishable in the case that matters:
     a user retrying the consolidation skill in one kiro session produces the same `session_id` and
     only a different pid, so nothing else on the event row could tell "the holder restarted its own
-    run" from "the holder was displaced and its work in progress discarded".
+    run" from "the holder was displaced". Displaced need not mean work lost: under kiro the skill's
+    own loop takes over each predecessor after it reported.
     """
 
     PLANNED = "planned"

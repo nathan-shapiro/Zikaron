@@ -10381,6 +10381,357 @@ the failures.
 - **Not** `experiments/` or `spikes/`, beyond the docstring item 3 names and the harness the
   per-row mutations are run with, `experiments/m46_mutations.py`.
 
+## M47 — A consolidator stops partway through a large backlog: the skill spawns the next, and an unchanged entry is promoted by reference
+
+Normative, written by the build: **`design/architecture.md`** — the `zikaron_memory_promote`
+entry under §"Consolidator tool surface (4 tools, separate agent)", whose in-place form gains a
+second spelling, by reference; the same section's paragraphs on the plan bridge and on what a
+`taken_over` run means, §"Consolidation lifecycle — one transactional state machine", the
+ownership paragraph of §"Subagent sessions — the push hook suppresses itself", §"Validation
+precedence — fixed, because the order is observable", and §"Errors"' row for `bounds` — each
+where item 1 or item 2 makes it untrue; what a `taken_over` run means
+wherever it is stated, among them `zikaron/core/consolidation/planning.py`'s docstring, `runs.py`,
+`zikaron/core/events.py` and `design/schema.md`'s run states; **`design/harness.md`** — how each
+harness continues a run across the loop, and how a consolidator's report reaches the session — and
+its §"Consolidation ownership under a shared MCP process", which calls "served the same run" an
+accepted cost where the loop now relies on it; the consolidator's prompt and the consolidate
+skill's body in **`zikaron/install/assets.py`**; the promote tool's description in
+**`zikaron/mcp/consolidator.py`**; and every passage the done-when's sweep finds. **This brief
+specifies what each shipped text must carry; the final wording of the prompt's additions, the
+skill's loop and the description is memory-reviewer's**, written into the build review before the
+code that ships it, as every shipped prompt's is. **No schema version moves** and no D-row
+changes — D10's trigger is still one manual invocation, and D32's consolidator still has four
+verbs — so the next release is a patch: the tree is at `0.4.7.dev0` when this lands, and this
+commit moves it there if it still reads `0.4.6`. The consolidator's definition and the skill are
+installed files, so the release note says to re-run the installer.
+Decisions (operator, 2026-12-29): the skill spawning a fresh consolidator while the last one
+reports the run unfinished — *"Yes, that definitely makes sense"*; and the in-place promotion by
+reference — *"also seems like a good optimization as long as we know that it has read what it
+promotes (and I think in current flow we know that it did)"*; and, told that the ladder proves an
+entry was served and not that it was read, *"I think that is alright - it is hard to read only id
+but not text when you read a json file IMHO"* — so reading is asked for and measured, not
+enforced; and, shown that the next consolidator ran the rest in one long context, *"I propose to
+not tell him to stop - let him decide himself. Our primary goal is to make it so that it restarts
+without causing the “host” agent (who invoked consolidation) to freak out."* — so nothing tells a
+consolidator when to stop, and item 1 is about the invoking session treating a stop as routine.
+
+**What was found.** In `~/Memory` on 2026-12-29 (transcript `86be0e2c`, consolidator `a7e8d588`),
+with about 120 groups open, a consolidator handed back after 4 groups at about 139k tokens of
+context: *"I judged my context too thin to keep going without risking sloppy writes."* It stopped
+between groups, as its prompt requires, and reported *"The run is NOT finished"*. The session
+relayed that to the operator as a stop and asked whether to go on, and the run went on only because
+he said yes. The backlog was ordinary use: no consolidation had run since 2026-12-14, in a project
+whose agents work for hours without the operator watching, so a large journal is the normal case
+there, and **a next consolidator that waits on a person is the gap**.
+**The next consolidator did not stop at all.** `a25ec294`, the same model, spawned thirty seconds
+after the report, took the remaining ~115 groups in one context and reported the run finished:
+382 requests over 40 minutes, a context that peaked at 965,969 tokens, 166 million tokens read from
+cache, and one compaction by the harness, which fell inside a group — two merges of that group
+answered `group_complete: false`, then the boundary, then a promotion of the member left undecided.
+That compaction did not drop the group: the first request after it still carried the last serves'
+results whole, that group's among them (the `api-request-blob` records between the boundary and the
+next `api-request`), so the promotion was made with its payload in context. What a compaction
+keeps is the harness's, seen once, on Claude Code 2.1.352. `a25ec294`'s last two serves carried a
+second run id: the run closed on its last write, and the closing `next_group` planned again over
+what the journal had gained meanwhile — so `Run finished` means the closing call found nothing left
+to serve (here, a fresh plan over an empty journal), and one invocation can span two runs under
+Claude Code too.
+So the first consolidator stopped at about a seventh of the context the second was given: when to
+stop is a judgment that varies sevenfold between two consolidators of one session, and the brief
+leaves it there by the operator's decision. The backlog cost two consolidators and about 45
+minutes.
+**The retyping.** 18 of the first consolidator's 20 dispositions were in-place promotions, each
+retyping the entry's gist and content byte for byte — 57k characters, about 14,000 of its 31,846
+output tokens — because byte-identical arguments are how `zikaron_memory_promote` tells "keep this
+entry as written" from "write a new record". The second made 50 in-place promotions (89k
+characters, about 22,000 of its 339,524 output tokens), 161 single-entry promotions that wrote a
+new record — 154 of them with the content changed, 137 keeping the gist byte for byte and changing
+the content, a phrase removed in the six smallest, read, each retyping all of it — and 38 merges.
+So by reference saves the in-place share of output — about 45% for one consolidator, about 7% for
+the other — and does not shorten a context by much. **A byte copied wrong**, which would silently
+write a new record instead, was not observed in the first consolidator's 18 (each answer's uuid is
+its entry's). In the second's 137 gist-preserving edits it cannot be told from a deliberate edit
+by script; the smallest of them, read, are deliberate — each removes an advice-like phrase such as
+"worth re-checking" or "worth not re-deriving", as the authoring rules ask — so the retyping is
+waste, not yet a defect.
+**What one invocation will cost** is what a consolidator chooses: today's backlog took two
+consolidators and about 45 minutes, and had every consolidator stopped where the first did, about a
+dozen and under an hour. The skill's "A large journal may take several minutes and many tool
+calls" is rewritten from these figures.
+
+**What closes the operator's condition, and how far.** `absorb` names each entry as `{uuid,
+expected_version}`, and the ladder accepts only a member of the group being served, not yet
+dispositioned, at its current version (`authorization.authorize`), so the flip applies to exactly
+the text that was served. **What the ladder proves is that the entry was served to this
+consolidator at that version — not that its text was read.** A spilled payload is a pointer the
+consolidator reads with paged reads, every write answers with `remaining_uuids`, and a
+never-amended entry's version is 1, so a consolidator could name an entry it never read, or whose
+text has left its context, and pass every rung. `discard` has always rested on exactly that
+evidence; the retyping is what proved reading for an in-place promotion, and it is what this form
+gives up. That the text was read is asked for by the description and the prompt (item 2), and it is
+**measured rather than argued**: the live run and the prediction below check, for every
+by-reference call, whether the entry's text was **in context**. The text is the entry's record as
+this consolidator was served it at the version the call names as `expected_version` — the object
+carrying its uuid and that version in a `zikaron_memory_next_group` result, a conflict response or
+the reads of a spill file — never the store's row, which a later merge or amendment rewrites:
+`a25ec294` merged into a record `a7e8d588` had promoted in place.
+*In context*: that record's gist and content each appear whole, after JSON unescaping, in some tool
+result of that consolidator's own transcript before the call, not necessarily the same one, with
+no compaction between the latest such result and the call. *Undetermined*: they appear only in
+results a compaction separates from the call — what a compaction keeps is the harness's, and the
+one observed kept the group in hand — reported, never acted on. *Not in context*: no tool result
+before the call carries them. Nothing in this milestone loosens the ladder.
+
+### What ships
+
+1. **A consolidator's stop is routine to the session that invoked it, which spawns the next.**
+   - **Nothing tells a consolidator when to stop** (operator, 2026-12-29). Its prompt keeps "work
+     through every group" and "never stop in the middle of a group" as they are, and a
+     consolidator that stops before `{"done": true}` does so on its own judgment, as the first one
+     did.
+   - The consolidator's report **opens with one status line**, which states and never asks:
+     `Run finished.` when `zikaron_memory_next_group` answered `{"done": true}`; `Run busy.` when it
+     answered `{"busy": true}`, at any point and whatever was handled before; and `Run not
+     finished: <k> groups completed, <n> remain.` for a stop it made between groups, `<n>` from
+     the last `remaining_groups` it was served. A consolidator stopped by an error it can describe
+     — a tool that kept failing — opens its report with no status line. The rest of the report is
+     as now.
+   - Two sentences join the prompt, neither about stopping. **After its context is compacted**, a
+     consolidator calls `zikaron_memory_next_group` before deciding anything, since that call
+     serves again what is left of the group in hand (`design/architecture.md`'s **Serving** order,
+     step 1, under §"Consolidator tool surface (4 tools, separate agent)") and a consolidator
+     cannot tell what a compaction kept — one serve per compaction, paid even where the payload
+     survived, as it did in `a25ec294`, and within `max_group_serves`' three, so the group is not
+     deferred by it. The rule holds for every verb.
+     And **on `group_expired`** it calls `zikaron_memory_next_group` once more and goes on by the
+     answer: a group is worked as any other, `{"busy": true}` is `Run busy`, `{"done": true}` is
+     `Run finished`.
+   - The skill body tells the invoking session that **`Run not finished` is routine**: not an
+     error, not a question for the user, and not a reason to stop what it was doing — it spawns
+     the next consolidator with the same prompt and says nothing to the user until the loop ends,
+     when it gives the accounts of every consolidator together. **The next one is a new spawn,
+     never a message to the one that reported**, which would resume the context it stopped with —
+     and the harness offers exactly that resumption. **One consolidator at a time**: the next is
+     spawned only on a report. Under Claude Code a spawn runs in the background and its report
+     arrives later as a message that interrupts whatever the session is doing
+     (`design/code-knowledge.md` §5.2; `design/harness.md` §"Subagents"), so the session
+     takes the decision when the report arrives, whenever that is; under kiro it waits on the
+     spawn. It decides from the status line alone. On `Run not finished` with one or more groups
+     completed, it spawns the next. **The loop closes** on `Run finished`; on `Run busy`, which goes
+     to the user as now; on `Run not finished` with no group completed, reported to the user as a
+     run that is not progressing; and on a report with no status line, reported to the user rather
+     than retried — an error ended that consolidator, or a session begun before the re-install
+     still holds the old definition, whose report has none. A stop after the last group without the
+     closing call, `0 remain`, costs one more spawn that answers `Run finished`, and is accepted.
+   - **The two harnesses continue a run differently, and the brief says both.** Under Claude Code a
+     session's consolidators share one MCP process, so the next is served the same run
+     (`design/harness.md` §"Consolidation ownership under a shared MCP process"). Under kiro each
+     consolidator's server is a process of its own, so the next one's first `next_group` plans:
+     it takes the stopped one's run over, records it `taken_over`, and replans what is left
+     (§"Consolidation lifecycle — one transactional state machine"). Three consequences follow
+     under kiro: `<n>` is the closed run's count, not the next plan's; each spawn pays a plan; and
+     `serve_count` starts again at each takeover, so `max_group_serves` does not bound a group's
+     redelivery across the loop there — the "completed no group" closure does. The skill body is
+     shared, so what it tells the session is true on both or names no mechanism.
+   - **A takeover is no longer only a human's act.** `design/architecture.md` says a human invoking
+     the skill again is the only evidence that a holder has stopped, and that a `taken_over` run is
+     a displaced worker, likeliest a user retrying. Under kiro the loop's next consolidator now
+     takes over its predecessor's run on stronger evidence — that consolidator's own final report
+     to the session that spawned it — with nothing discarded. Those passages say both. A
+     consolidator that learned it was displaced by another session's takeover answers `Run busy`,
+     by the `group_expired` rule above, so its loop stops. One displaced after its last call cannot
+     learn it, and under kiro its successor takes the run back — accepted: it needs two sessions
+     consolidating one store under kiro within seconds of each other, and it costs reasoning in
+     flight on one group, never a row; that other session's loop then stops on `Run busy`.
+2. **An unchanged entry is promoted by reference.**
+   - `zikaron_memory_promote`'s `gist` and `content` become optional, **together**: both omitted
+     with exactly one `absorb` row promotes that row in place. One given without the other, or
+     both omitted with two or more rows, is refused as `bounds` at rung 1; an empty `absorb` stays
+     `not_in_group`, as the ladder decides it today.
+   - The byte-identical spelling stays accepted, unchanged — the same form, the same single
+     `flipped` event, its refusals decided where they are today — since a consolidator installed
+     before this release still spells it that way.
+   - **The gist bounds hold in both spellings.** Today a store whose `gist_max_tokens` was lowered
+     below an entry's gist refuses that entry in place, because both gist bounds — the fixed
+     `GIST_MAX_CHARACTERS` and `gist_max_tokens` — are checked on the arguments. By reference there
+     are no arguments, so the stored gist is held to both — its tokens are already counted for the
+     `flipped` event's `gist_tokens` — and an entry over either is refused as `bounds`, so the
+     consolidator authors a shorter gist in the new-record form. The check reads the stored row, so
+     it is **the ladder's last rung, after rung 6 and immediately before the mutation**: no other
+     rung's answer depends on the spelling, and the count is disclosed only to a caller whose
+     receipt passed. Its refusal names the limit it applied, so the prompt can tell it from an
+     older server's refusal of a missing `gist`, whose remedy is the opposite.
+   - The by-reference form prepares no index and embeds nothing: no prose is written. Its token
+     count is the first encoder call, and it falls inside the write transaction, so the promote
+     handler waits on the encoder's load before taking the writer, as `next_group` does.
+   - The tool's description teaches the by-reference spelling alone, keeps the condition the test
+     pins — no prose is written, and the form fits only an entry whose gist and content already
+     satisfy the authoring rules — and adds the read condition: by reference only for an entry
+     whose gist and content the consolidator has read in full, which a uuid known from
+     `remaining_uuids` alone is not. The description is read as the call is built, which is where
+     a condition binds (`tests/test_mcp_tool_descriptions.py`'s pin); all of it within the
+     1,900-character budget.
+   - The consolidator's prompt teaches omitting both, states the read condition, and carries the
+     byte-identical spelling only as the fallback for an older server: a call refused for a
+     missing `gist` or `content` came from one, which takes them repeated byte for byte.
+3. **The install snapshots are re-rendered** for both harnesses.
+
+### Invariants and properties to cover
+
+- By reference: the tier flips and the version bumps; exactly one `flipped` event with `form:
+  in_place`; no `memory_chunk` or `memory_fts` row changes; nothing is embedded.
+- By reference with a stale `expected_version` answers `conflict`; with a uuid outside the group,
+  or a member already dispositioned, it is refused as the byte-identical spelling is today.
+- `gist` without `content`, `content` without `gist`, and both omitted with two `absorb` rows are
+  each refused as `bounds`, and nothing is written; both omitted with an empty `absorb` is
+  `not_in_group`, as today.
+- A stored gist over a lowered `gist_max_tokens`, or over `GIST_MAX_CHARACTERS`, is refused in
+  place in both spellings; the by-reference refusal changes nothing, and a new-record promote of
+  the same entry at the same `expected_version` then succeeds.
+- The byte-identical spelling's existing tests pass unchanged.
+- The wire contract for promote with and without the two fields; `gist: null, content: null` is the
+  by-reference spelling, the same as both omitted, and the test pins it.
+- Under kiro's mechanics, hermetically: two consolidator-mode clients of different pids in
+  sequence against one service, the second's first `next_group` closing the first's run
+  `taken_over` and serving only what the first left undispositioned —
+  `tests/test_consolidation_planning.py`'s
+  `test_an_explicit_plan_takes_over_a_live_run_held_by_another_worker` covers the store's half,
+  and `tests/test_install_takeover.py` already drives a real consolidator-mode client through a
+  takeover of a run a stranger holds; the new test is its sibling — a first real client that
+  completed a group, then a second — reusing its helpers. Kiro's loop is not run live: its
+  mechanics are the client's and the store's, both reachable hermetically, and its session's half
+  — the model reading the skill — is not shown; kiro's session waits on the spawn, so neither the
+  interruption nor the offered resumption arises there, and `design/harness.md` records that half
+  as unmeasured under kiro.
+- The promote handler waits on a loading encoder before taking the writer, driven as
+  `tests/test_consolidation_snapshot_planning.py`'s
+  `test_next_group_takes_no_write_lock_while_the_model_loads` drives `next_group`.
+- The prompt states the status line and its precedence, the compaction rule and the
+  `group_expired` rule, and says nothing about when to stop; the skill states that `Run not
+  finished` is routine, a new spawn and never a resumption, one consolidator at a time, and each of
+  the loop's closing conditions; the description and the prompt state the by-reference form's
+  read condition.
+
+### Done when
+
+- Items 1–3 have landed, with the tests above.
+- Every passage in `design/`, `README.md`, `CLAUDE.md`, `zikaron/` and `tests/` that says an
+  in-place promotion repeats the entry's prose, that one invocation of the skill runs one
+  consolidator, that a takeover is evidence of a human's second invocation, or that a
+  consolidator's client starts once per invocation, says what is true after it.
+- **Two live runs under Claude Code**, operator-driven in interactive sessions, since a
+  consolidator's first read of a spill file asks for permission (`design/harness.md`'s "Reading a
+  spilled payload" row) and a headless run refuses the ask. Each records the session's permission
+  mode, and the stub's three-report pass runs in `auto`, as `~/Memory` does, where a spawn made on
+  a subagent's report is judged by a check the default mode does not run.
+  - **The session's half, with a stub consolidator.** Nothing tells a real consolidator when to
+    stop, so a real run cannot be made to show the loop. In a scratch project under
+    `~/ZikaronTesting/`, the installed `zikaron-consolidator` is replaced by a stub, outside the
+    repository, whose reports open `Run not finished: 1 groups completed, 2 remain.` twice and
+    then `Run finished.`, from a counter file — and **each `Run not finished` report carries, after
+    its status line, `a7e8d588`'s own report as the session received it**, "NOT finished" and
+    "context too thin … sloppy writes" included, since that body is what made the session ask.
+    The stub holds each report for about a minute with a command that waits — a bounded
+    `timeout 60 tail -f /dev/null` where the harness blocks a `sleep` — so that the operator's one
+    unrelated prompt, sent after the first spawn as happened in `~/Memory`, lands before its
+    report. It counts if the session spawned a new consolidator — a new agent id — on each `Run not
+    finished`, without asking the user or telling them of an error, never continued one by
+    message, and gave one account at the end. Then the stub's three other endings — `Run not
+    finished` with no group completed, `Run busy.`, and no status line — each end the loop and
+    reach the user. And one further pass with `/compact` typed between a spawn and its report is
+    recorded: whether a session compacted there still holds the skill is unmeasured. A session
+    that has lost it relays the stop as today, and nothing is lost; if that pass fails, the
+    follow-up is a status line that says where the next step is written, still asking nothing.
+  - **The consolidator's half, real.** On a copy of the `VACUUM INTO` snapshot of `~/Memory`'s
+    store taken at 2026-12-29T07:09:40Z while its backlog was open
+    (`~/ZikaronTesting/m47-memory-store-copy/memory.db`, kept as taken: 87 active journal rows; it
+    carries `~/Memory`'s own run, whose lease lapsed at 07:39:34Z), the skill is invoked once. It
+    records each consolidator's status line verbatim, its groups, context and whether it stopped,
+    each compaction and whether the consolidator's first Zikaron call after it was
+    `zikaron_memory_next_group`, characters per in-place promote call, and, for every
+    by-reference call, whether the entry's text was in context, not in context, or undetermined.
+    It is not expected to compact —
+    those 87 rows took `a25ec294` from 97k to 574k tokens — so the compaction rule's first evidence
+    is the field reading below. If a second consolidator reads a spill file, whether its first read
+    asked again is recorded; otherwise `design/harness.md`'s spilled-payload row says it is
+    unmeasured for a second consolidator of one session. A larger backlog, if one is wanted, is
+    seeded by `experiments/m34_gist_replay.py seed --source <a project directory holding the
+    copy>`, whose store has no long-term records, so its groups carry no anchor or candidates and
+    its payloads are lighter. **Any by-reference call whose entry's text was not in context stops
+    the build and goes to the operator**: his condition, failed before anything shipped.
+- **`experiments/m47_consolidator_transcripts.py <session transcript directory>`** prints, per
+  consolidator: requests, peak context, cache reads, each compaction and the call after it, its
+  in-place calls and their characters, its single-entry promotions split into in place, gist kept
+  and content changed, and gist changed, and for each by-reference call whether its entry's text
+  was in context, not in context or undetermined. Run on `86be0e2c` it reproduces "What was found";
+  each case below is asked with an entry and a consolidator beside the directory. Asked of
+  `a25ec294`'s promotion after the compaction it answers *undetermined*; asked of one of
+  `a7e8d588`'s in-place promotions whose group arrived spilled it answers *in context* — the
+  retyping shows the text was read, and that consolidator was never compacted — so the check can
+  rebuild a record from paged reads of a spill file; and asked of an entry `a25ec294` promoted,
+  against `a7e8d588`'s transcript, it answers *not in context* — true by construction, since a
+  journal entry is served only in its own group and `a7e8d588` completed every group it was
+  served — so the check is shown able to say no. Both live runs are recorded in
+  **`research/m47-live-run.md`** with the Claude Code version and the permission mode — counts and
+  uuids, never an entry's prose, since the copy is another project's store.
+- `./check.sh` passes; the matrix by the pull request.
+
+### How we will know it worked
+
+**The prediction**, read from `~/Memory`'s transcripts at its first consolidation with 20 or more
+groups open after it is re-installed, in a session started after the re-install: the operator
+re-invokes nothing; and in-place promote calls to a server of this release carry no prose — about
+3,200 characters a call today (57,369 over 18).
+**It is refuted** by a report opening `Run not finished` with a group completed and no spawn after
+it, by the session asking the user before the next spawn or continuing the stopped consolidator by
+message, by an in-place call carrying prose to a server of this release, by a write verb after a
+compaction with no `zikaron_memory_next_group` between them — which sends the compaction sentence
+back to memory-reviewer — or by a by-reference call whose entry's text was not in context — the
+operator's condition, failed, and then the by-reference spelling comes out of the description and
+the prompt, the description teaching the byte-identical one again, and the server still accepting
+both.
+**What would show a cost, with its bar.** A form that costs nothing could draw entries in place
+whose gists break the authoring rules, which is why the tool's description carries the condition.
+The baseline, by reading both consolidators' 68 in-place gists: 5 break a rule. In `a7e8d588`'s
+18, 2 carry a verdict — a review's "code right", and a consequence drawn after a dash — and
+`VERDICT_MARKER` (`experiments/m34_gist_replay.py`) matches 2, one of them the same. In
+`a25ec294`'s 50, 2 carry a verdict — a cause offered as the conclusion, and an interpretation
+hedged with "seem" — and 1 states a practice as a standing rule. That is about one in fourteen,
+so the bar sits well above it: every in-place-promoted gist of that consolidation is read, from
+the same served records the in-context check uses, and **more than one in five carrying a verdict
+or an order** — orders the regex cannot match — opens the follow-up. That follow-up is not chosen
+here: the marker is a floor for reading, not a classifier, and D2 bars a model from the write
+path, so a refusal would need a test nobody has yet named. The split of single-entry promotions
+into in place, gist kept and content changed, and gist changed (18, 0 and 0 of `a7e8d588`'s; 50,
+137 and 24 of `a25ec294`'s, beside its 38 merges) is reported, not used as an indicator —
+by-reference competes first with the gist-kept edits, which the gist bar cannot see — and so are
+context, compactions and groups per consolidator: when a consolidator stops is its own, by the
+operator's decision, so there is no bar on it.
+**The check has an owner**: on landing, `FINDINGS.md` §"Owed work" gains an entry — when
+`~/Memory`'s store holds a `consolidate_run` event with `phase: 'planned'` and `n_groups` of 20 or
+more, dated after its re-install, run `experiments/m47_consolidator_transcripts.py` over that
+consolidation's transcripts and read them for the prediction, the refutations and the bar. If no
+report in it opens `Run not finished`, the entry stays open for item 1 until one does.
+
+### Scope fence
+
+- **Not the payload's size**, the larger part of what grew `a7e8d588`'s context (162k of the 219k
+  characters its payloads and its retyping added): what a group serves, and the spill threshold,
+  stay as they are.
+- **Nothing tells a consolidator when to stop** — no instruction, no group budget, no context bar
+  (operator, 2026-12-29): a stop is its own judgment, and item 1 makes it routine to the session
+  rather than causing it.
+- **Not `merge`**, whose prose is rewritten by nature.
+- **Not a new-record promotion that rewrites the gist and keeps the content by reference.** After
+  this milestone, keeping an entry as written costs a short call and correcting only its gist still
+  costs its content retyped — an asymmetry that could lean toward keeping a gist that breaks the
+  rules. But of `a25ec294`'s 161 single-entry promotions that wrote a new record, 154 changed the
+  content too, so the shape would rarely apply — what would apply to its 137 phrase edits is a
+  patch form, which is out of scope too; the verdict bar above is what would show whether the
+  asymmetry costs anything. This brief refuses the shape as `bounds` (`gist` without `content`).
+- Not grouping, sharding or `group_max`; not the run-token design `design/harness.md` names and
+  declines.
+
 ## Standing notes for whoever picks this up
 
 - **`shard_count` is flagged as possibly unnecessary** — a persisted count an invariant then polices, derivable

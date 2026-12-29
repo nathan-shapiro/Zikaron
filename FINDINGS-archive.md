@@ -3250,6 +3250,13 @@ Plan:
 
 
 ## References
+- **M47's reviews and live run (2026-12-29)** — `reviews/m47-consolidator-brief-review.md`,
+  `reviews/m47-consolidator-build-review.md` and `research/m47-live-run.md` (the skill's loop held
+  in five stub passes; 44 promotions by reference carried no prose, each read first, and kept the
+  instructions in 22 contents the retyping consolidator had rewritten — M48's cause).
+- **Two probes of 2026-12-28** — `research/regenerate-default-probe.md` (0 of 5 sessions set
+  `regenerate` on a hand-written docs corpus) and `research/memory-sde-plan-gate-2026-12-28.md`
+  (in `~/Memory`, 43 of 47 plan gates carried answers, changes or a review — not a ritual).
 - **The `0.4.6` dependency bumps (2026-12-27)** — `research/fastembed-0.10-upgrade.md` (the same
   texts embed at cosine ≥ 0.999999253 across fastembed 0.8.1 and 0.10.0),
   `research/huggingface-hub-2-upgrade.md` (hub 2.8.0 reads a 1.x cache offline, fetches and

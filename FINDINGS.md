@@ -65,23 +65,49 @@ unlinks once both won on macOS, through PR #46 as `127795b`. Each milestone's re
 allow rule as built" and §"The Python 3.15 install fix as built" — and its brief in
 `design/build-plan.md`; the Warp evaluation's results are in `research/m40-evaluation.md` §4–§6.
 
-**Release.** `0.4.6` is set by the release pull request (operator, 2026-12-27), a patch carrying
-M45, M46 and PRs #47 and #49–#52 (`FINDINGS-archive.md` §"M45 as built, and the bumps released
-with it" and §"M46 as built"); the operator tags `v0.4.6` once it merges. Then the next change
-moves the tree to `0.4.7.dev0` and this checkout's `.venv` is re-installed
-(`.venv/bin/pip install -e . --no-deps`). This checkout is at `main` and the five projects on its
-`.venv` run that code. A minor bump means a `meta.schema_version` bump and nothing else (D36,
-`design/distribution.md` §3).
+**Release.** `0.4.6` is released (tag `v0.4.6` on `1b9e40d`, 2026-12-28), a patch carrying M45,
+M46 and PRs #47 and #49–#52 (`FINDINGS-archive.md` §"M45 as built, and the bumps released with
+it" and §"M46 as built"). This checkout is at `1b9e40d` with `pyproject.toml` at `0.4.7.dev0`,
+**uncommitted**, to ride with the next pull request; its `.venv` is re-installed in place with
+`pip install -U --upgrade-strategy eager -e '.[dev]'`, which brought it to the release's pins
+(fastembed 0.10.0, `huggingface_hub` 2.8.0) and its unpinned dependencies to what a fresh build
+resolves, and `zikaron doctor` verifies the model cache under them. A minor bump
+means a `meta.schema_version` bump and nothing else (D36, `design/distribution.md` §3).
 
 **Owed, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic through
-`/feedback`; re-install each of the five projects of §"Where the stores are", start a new
-session, and run `/zikaron-document-code` once — `~/Memory`'s timing yours — since M45's
-orchestrator reaches a project only through its installer; and on the machine where a refresh was
-seen standing in for regeneration, run `experiments/m45_refresh_callers.py` after upgrading, to
-see whether it recurs.
+`/feedback`; and in LeibaTrader, Dividends, PythonPlayground and api-platform-interview, start a
+new session — a running one keeps its `zikaron-mcp` as loaded, whose `zikaron_knowledge_add` has
+no `regenerate` — and run `/zikaron-document-code` once, which re-registers each documented
+module with its `regenerate`. `~/Memory` is done: re-installed by the operator, and its
+`code-knowledge/harness-v1/simlab` re-registered with the field on 2026-12-28.
+
+**M45's effect will not be measured in the field** (operator, 2026-12-28): the machine where a
+refresh stood in for regeneration no longer runs Zikaron — its harness moved off Claude Code to one
+with no hooks — and on this machine every refresh of a code-knowledge corpus came from the
+orchestrator, so `experiments/m45_refresh_callers.py` has no base rate to compare against. M45
+rests on its live run (`research/m45-live-run.md`).
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
-2026-10-13), and chosen from §"Owed work". None is chosen after M46.
+2026-10-13), and chosen from §"Owed work". **M47 is built, reviewed and its PR open** (branch
+`m47-consolidator`): the consolidate skill spawns a fresh consolidator while the last reports the
+run unfinished, and an entry is promoted in place by reference, with no prose
+(`design/build-plan.md` §M47; `research/m47-live-run.md`). Nothing tells a consolidator when to
+stop (operator, 2026-12-29). **This checkout stays on `1b9e40d` until M48 lands** (operator), so the
+five projects it runs never consolidate under M47's promote.
+
+**Next: M48, after M47 merges** (operator, 2026-12-29). M47's live run found the cost its gist bar
+could not see: of the 44 entries promoted by reference, the same model retyping had rewritten the
+content of 22, mostly instructions turned into observations, and this run kept all 22 — keeping is
+now free and editing is not, so the rewriting step is gone. Operator's design: promotion by
+reference keeps the entry's own prose unless the consolidator passes **`updated_gist`** or
+**`updated_content`**, named so that it can see it may rewrite; the prompt has it apply the headline
+rule and the observation-not-order rule to every entry it promotes, and **pass an updated field
+only if it actually changes it** (*"we do not lose efficiency … when promotion is done verbatim"*).
+Proposed: a changed field makes a new record from it and the entry's other field, the entry retired
+pointing at it, as any change always has; gists were 6–10% of what `~/Memory`'s consolidators
+retyped. Measured by re-running the same snapshot,
+`~/ZikaronTesting/m47-memory-store-copy/memory.db` — keep it — against `a25ec294` (retyping) and
+`adb97c59` (M47) on gist verdicts and instructions left in content.
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and
@@ -129,8 +155,9 @@ re-derives it here).
 `~/Dividends`, `~/Memory`, `~/PythonPlayground` and `~/api-platform-interview` run this
 repository's `.venv`**, an editable install, deliberately (operator, 2026-09-30): an uncommitted
 edit here is live there at their next service or MCP start; all five were re-installed from it on
-2026-11-29, for `0.4.4`. **So code is changed in a git worktree with a `.venv` of its own, never
-in this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
+2026-12-28, for `0.4.6` — `~/Memory` by the operator, the other four with their previous files
+backed up in `~/ZikaronTesting/reinstall-backup-2026-12-28/`. **So code is changed in a git
+worktree with a `.venv` of its own, never in this tree** (operator, 2026-11-09: *"make code changes in a worktree as ~/Memory is actively
 working and it will be distractive if zikaron breaks"*); prose may be edited here. The
 `~/ZikaronTesting/` scratch projects and evaluation copies are installs too, left as their runs
 recorded them; the copies `Zikaron-m40`, `Zikaron-m40-archive` and `Zikaron-m42` and the worktree
@@ -162,6 +189,12 @@ An owed item goes here the moment it is identified. The detail behind each is in
   the base rate before it was two such failures in two months. A failure of A19's test
   (`test_mcp_connection_integration.py`, its 3.5 s margin inside a spawned service's real 5 s
   budget) is that known exposure.
+- **M47's prediction, once M48 has landed and `~/Memory` is re-installed with both**: when
+  `~/Memory`'s store holds a `consolidate_run` event with `phase: 'planned'` and `n_groups` of 20 or
+  more, dated after that re-install, run `experiments/m47_consolidator_transcripts.py` over that
+  consolidation's transcripts and read them for `design/build-plan.md` §M47 §"How we will know it
+  worked" — its prediction, its refutations and its bar, with M48's measures beside them. If no
+  report in it opens `Run not finished`, the entry stays open for the skill's loop until one does.
 - **A module named by its knowledge base** (`research/m45-live-run.md`, step 5): asked to bring
   `code-knowledge/mod` up to date, a session passed that name to `/zikaron-document-code`, whose
   argument is the module's directory, and the planner refused it before a retry with `mod`.
@@ -263,7 +296,17 @@ An owed item goes here the moment it is identified. The detail behind each is in
 - **Cheap and never run**: trademark clearance on `Zikaron`.
 - **Refused, so not re-proposed**: a relevance floor on push, and degrading the re-shown gist
   (archive §"The read path is barely used"); retrieval-quality tuning has no non-proxy dependent
-  variable while D14 defers end-task evaluation. **Declined on measurement** (operator,
+  variable while D14 defers end-task evaluation. **Declined** (operator, 2026-12-28): having the
+  orchestrator's `regenerate: null` branch check that `zikaron_knowledge_add` lists `regenerate`
+  before it removes — a session whose `zikaron-mcp` predates the service lacks the parameter, and
+  in `~/Memory` the orchestrator probed with an add, was refused and refreshed on its own; a
+  restarted session is the remedy. And porting `~/Memory`'s review loop here — one reviewer
+  resumed across rounds, an author's triage in the review file, a cold look, a spec review held
+  to intent, architecture and one-way doors: the operator keeps the two crews' setups different
+  so they can be compared, tries a new setup on this crew deliberately, and little is built here;
+  the draft is at `~/ZikaronTesting/review-setup-drafts-2026-12-28/` (and resuming a finished
+  subagent with `SendMessage` was measured to keep its context, no agent teams needed).
+  **Declined on measurement** (operator,
   2026-10-30; `research/owed-measurements-2026-10-30.md`): a native hook client, since the hooks
   take 57–81 ms a call and 0.18% of a session's active time, so one that started in no time would
   return under 0.2% (§5); K14's `zikaron-coverage: partial` field, since 4 of Warp's 407

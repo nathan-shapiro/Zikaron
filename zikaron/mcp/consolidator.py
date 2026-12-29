@@ -306,23 +306,29 @@ def register_consolidator_tools(
 
     @mcp.tool
     async def zikaron_memory_promote(
-        group_id: str, gist: str, content: str, absorb: list[dict[str, object]]
+        group_id: str,
+        absorb: list[dict[str, object]],
+        gist: str | None = None,
+        content: str | None = None,
     ) -> object:
         """Create a long-term record from part or all of this group. `absorb` is a list of
         `{uuid, expected_version}` naming journal entries delivered in this group and not yet
-        dispositioned. Two forms, decided by what you pass. Ordinarily a new record is created
-        from `gist`/`content` and every absorbed entry is retired against it, pointing at the new
-        uuid. If `absorb` names exactly one entry and `gist`/`content` are byte-identical to it,
-        that entry's own tier is flipped in place instead: no prose is written, so its gist and
-        content go to long-term exactly as the entry's author wrote them, and none of the
-        authoring rules in your instructions reaches them. The in-place form therefore fits only
-        an entry whose gist and content already satisfy every one of those rules — a symptom with
-        no verdict in the line, an observation rather than an order, its condition present. Any
-        change to either, however small, takes the ordinary form, and nothing is lost by it: the
-        entry is retired pointing at the record that carries its corrected text. Returns
-        `{uuid, version, remaining_uuids, group_complete}` on success, or
-        `{conflict: true, current: [...], remaining_uuids}` on the same stale-version terms as
-        `zikaron_memory_merge`.
+        dispositioned. Two forms, decided by what you pass. With `gist` and `content`, a new
+        record is created from them and every absorbed entry is retired against it, pointing at
+        the new uuid. With both omitted (both null is the same) and exactly one entry in
+        `absorb`, that entry is promoted in place, by reference: its own tier is flipped and no
+        prose is written, so its gist and content go to long-term exactly as the entry's author
+        wrote them, and none of the authoring rules in your instructions reaches them. The
+        by-reference form therefore fits only an entry whose gist and content already satisfy
+        every one of those rules — a symptom with no verdict in the line, an observation rather
+        than an order, its condition present — and only an entry whose gist and content you
+        have read in full, which a uuid known from `remaining_uuids` alone is not. Any change
+        to either, however small, takes the new-record form, with both passed in full, and
+        nothing is lost by it: the entry is retired pointing at the record that carries its
+        corrected text. One without the other is refused, and so is omitting both with more
+        than one entry in `absorb`. Returns `{uuid, version, remaining_uuids, group_complete}`
+        on success, or `{conflict: true, current: [...], remaining_uuids}` on the same
+        stale-version terms as `zikaron_memory_merge`.
         """
         return await _call(
             connection,

@@ -1233,7 +1233,8 @@ Three consequences, stated because two of them touch settled guarantees:
   answers `{busy: true}` until the lease lapses, so an expired lease is taken over implicitly and keeps crash
   recovery working, while an **explicit `plan_groups` takes an unexpired run over** and records it `taken_over`
   (§"Consolidation lifecycle"). The asymmetry is deliberate: no model may decide another worker has stopped, and
-  a human invoking the skill again is the only evidence that it has. This costs no schema change — `consolidation_run` already records `pid` — and no
+  the only evidence that it has is a human invoking the skill again, or the skill's loop spawning the next
+  consolidator on that worker's own final report to it. This costs no schema change — `consolidation_run` already records `pid` — and no
   per-instance envelope identity, which is exactly the machinery the 2026-08-01 measurement removed.
 
   Why mechanize rather than accept it: the run lease is not only mutual exclusion, it is what makes D29's
@@ -1793,14 +1794,20 @@ zikaron_memory_merge(group_id, target: {uuid, expected_version}, gist, content,
      `version_conflict`, since retiring bumps the version. `absorb` rows must all be members, i.e.
      journal entries delivered in this group and not yet dispositioned.
 
-zikaron_memory_promote(group_id, gist, content, absorb: [{uuid, expected_version}, ...])
+zikaron_memory_promote(group_id, absorb: [{uuid, expected_version}, ...], gist?, content?)
   -> {uuid, version, remaining_uuids: [...], group_complete: bool}
    | {conflict: true, current: [CONFLICT_RECORD, ...], remaining_uuids: [...]}
      Create a long-term record from part or all of a group. Two forms, and which one runs is
-     determined by the payload, not guessed: exactly one `absorb` row whose gist and content are
-     byte-identical to the arguments ⇒ flip that row's tier in place (version still bumps);
-     otherwise ⇒ insert a new long-term record and retire every `absorb` row with
-     superseded_by = the new uuid.
+     determined by the payload, not guessed. **In place**: flip one `absorb` row's tier, version
+     still bumping, spelled one of two ways — by reference, `gist` and `content` both omitted (or
+     both `null`) with exactly one `absorb` row; or with exactly one `absorb` row whose stored gist
+     and content are byte-identical to the arguments. **New row** otherwise: insert a new long-term
+     record and retire every `absorb` row with superseded_by = the new uuid. `gist` and `content`
+     come together or not at all: one without the other, or both omitted with two or more `absorb`
+     rows, is `bounds` at rung 1; both omitted with an empty `absorb` is `not_in_group`, as every
+     empty `absorb` is. By reference the call carries no prose, so what proves the consolidator read
+     the entry is the prompt's to ask for — the ladder proves only that the entry was served to it
+     at that version, the same evidence `discard` rests on.
      **Event cardinality differs between the forms, and is fixed rather than left to the
      implementation.** `new_row` emits one `role:'created'` event plus one `role:'absorbed'` event
      per absorbed row. `in_place` emits **exactly one** event, `role:'flipped'`, `form:'in_place'`,
@@ -1813,11 +1820,18 @@ zikaron_memory_promote(group_id, gist, content, absorb: [{uuid, expected_version
      under a `chunk_max_tokens` that has moved since the row was written would report an `n_chunks`
      the store does not contain. The `created` row of a `new_row` promotion is the opposite case and
      takes its four from the preflight that actually cut its chunks, exactly as `remember` does.
-     The `gist_max_tokens` bound is checked on the **arguments**, in both forms, because bounds is
-     rung 1 and deciding the form requires reading the absorbed row's stored prose — which is rung 2
-     work. A store whose `gist_max_tokens` was lowered below an existing gist therefore refuses to
-     promote that row in place until the consolidator authors a shorter gist, which is the `new_row`
-     form; that is the same rule §Bounds already states for `amend` and not a second one.
+     The gist bounds — `GIST_MAX_CHARACTERS` and `gist_max_tokens` — are checked on the
+     **arguments** when there are arguments, because bounds is rung 1 and deciding the form requires
+     reading the absorbed row's stored prose — which is rung 2 work. By reference there are none, so
+     the **stored** gist is held to both as the ladder's last rung, after the version check and
+     immediately before the flip, answering `bounds` with the limit it applied; the refusal rolls
+     back with everything else, so the receipt survives. A store whose `gist_max_tokens` was lowered
+     below an existing gist therefore refuses to promote that row in place, in either spelling,
+     until the consolidator authors a shorter gist, which is the `new_row` form; that is the same
+     rule §Bounds already states for `amend` and not a second one. By reference the call prepares no
+     index and embeds nothing, and its first encoder use — the stored gist's token count — falls
+     inside the transaction, so the handler waits for the model's load before taking the writer, as
+     `next_group` does.
 
 zikaron_memory_discard(group_id, absorb: [{uuid, expected_version}, ...], reason: str)
   -> {retired: int, remaining_uuids: [...], group_complete: bool}
@@ -1949,7 +1963,8 @@ harnesses let a tool call run past 300 s (`design/harness.md`, "MCP tool-call du
 
   **What decides it is that a different signal is both simpler and categorically better evidence.** The
   question is not whether a process exists; it is whether the human wants this store consolidated **now**. That
-  fact lives outside the store entirely: **a human invoking the consolidation skill a second time.** `plan_groups` is the RPC that
+  fact lives outside the store entirely: **a human invoking the consolidation skill a second time**, or the
+  skill's loop spawning the next consolidator on the last one's own report. `plan_groups` is the RPC that
   intent arrives through, and treating that call as authoritative is what keeps a store from being pinned for
   up to `run_lease` by a worker that has already stopped.
 
@@ -2017,20 +2032,21 @@ harnesses let a tool call run past 300 s (`design/harness.md`, "MCP tool-call du
   there rather than replanning is precisely what makes them terminate.
 
   **The bridge rested on one environment assumption, and it is now measured rather than assumed.** It buys
-  what it claims only if the consolidator's MCP client starts **once per skill invocation**, so that one
-  startup means one human action. Measured 2026-08-02 on kiro's V2 engine
+  what it claims only if the consolidator's MCP client starts **once per consolidator spawned**, so that one
+  startup means one spawn decided on evidence — a human's invocation, or the skill's loop acting on the last
+  consolidator's report. Measured 2026-08-02 on kiro's V2 engine
   (`research/kiro-mcp-lifecycle-probe.md`, raw records beside it): kiro runs **one MCP server process per
   agent instance** — two spawns of one subagent config produced two distinct pids, each a child of the
   session's single `acp` process, each given its own `initialize` handshake, and each exiting when its
   subagent finished. Under V3 a consolidator's server is likewise a process of its own, a child of the same
   agent server as the primary's (`research/kiro-v3-probe.md` §11, §18). So a per-process guard is a
-  per-invocation guard, which is what lets the bridge's "at most one **successful** takeover per client
-  process" bound mean "at most one per human action" — the process boundary supplies the counter, the first
+  per-spawn guard, which is what lets the bridge's "at most one **successful** takeover per client
+  process" bound mean "at most one per spawn" — the process boundary supplies the counter, the first
   forwarded `next_group` supplies the moment, and only a *success* consumes it. The same measurement is what confirms `(session_id, pid)` ownership is
   both sound and *necessary*: all three instances carried one session label — under V3 the one the hook
   relays (`design/harness.md` §"The session relay") — so the pid is the only thing distinguishing them. **What remains unmeasured** is whether kiro ever restarts a client mid-subagent for its
   own reasons — which would supply a fresh guard, and the next `next_group` that client forwarded could then
-  consume it without a new human invocation; three instances showed no such restart, which is weak evidence at
+  consume it without a new spawn; three instances showed no such restart, which is weak evidence at
   that sample size.
 
   **Takeover is safe against concurrent writes, and that is a property of the ladder rather than a hope.**
@@ -2038,14 +2054,18 @@ harnesses let a tool call run past 300 s (`design/harness.md`, "MCP tool-call du
   active, so the displaced worker's very next `merge`/`promote`/`discard` is refused `group_expired` before it
   touches a row, and its next `next_group` finds the new run foreign and answers `{busy: true}`. It can
   therefore commit **nothing** after the takeover instant. What it loses is its in-flight reasoning — which is
-  exactly what the human retrying has chosen to discard — and no journal row, because undispositioned members
-  stay `tier='journal' AND active=1` and are replanned.
+  exactly what the human retrying has chosen to discard, and nothing at all when the skill's loop takes over a
+  predecessor that has already reported — and no journal row, because undispositioned members stay
+  `tier='journal' AND active=1` and are replanned.
 
   **A taken-over run is recorded as such rather than folded into `abandoned`.** The two are different events
   with different costs — a worker restarting its own run discarded nothing it wanted, a displaced worker
   discarded work in progress — and in the likeliest case they are otherwise indistinguishable, since a user
   retrying in one kiro session produces the *same* `session_id` and only a different pid. So the status set
-  carries `taken_over` and the `consolidate_run` phase mirrors it (`schema.md` invariant 17).
+  carries `taken_over` and the `consolidate_run` phase mirrors it (`schema.md` invariant 17). Under kiro the
+  consolidate skill's loop produces it too, with nothing discarded: each next consolidator has a server
+  process of its own, so it takes over its predecessor's run after that predecessor reported. `taken_over`
+  therefore says a run was displaced, not that work was lost.
 - **An effectively-expired run is absent, for every caller including its owner.** This is the fix for a real
   dead end: `next_group` replans only when the caller has no active run, so an owner whose lease lapsed used to
   find *its own* run, be served a group from it, and be rejected `group_expired` — with no way out, because
@@ -2301,6 +2321,9 @@ late answers `bounds`, an exhausted pool included. A deadline already past is no
    the store and so cannot be checked here; it follows from rung 2 once the list is known to be distinct,
    since every element must be a member of that group. The **minimum** of 1 row is `not_in_group` at rung 2
    rather than `bounds`, which the error table states directly and this ladder does not re-decide.
+   `promote`'s `gist` and `content` are bounded here too: one without the other is `bounds` naming the
+   missing field, and both omitted with two or more `absorb` rows is `bounds` on `absorb`; both omitted with
+   one row is the by-reference form, whose gist bounds wait for rung 6½.
 2. **Run and group authorization**, entirely from the persisted consolidation tables:
    the `group_id` exists (`group_unknown`); its run belongs to the calling **`(session_id, pid)` owner** —
    the pair, never the session alone, because since 2026-08-01 every client of one kiro session shares a
@@ -2324,6 +2347,10 @@ late answers `bounds`, an exhausted pool included. A deadline already past is no
 5. **Receipt** for every authorized row — `no_read_receipt`.
 6. **State legality** — target still `tier='long_term' AND active=1` (`bad_merge_target`); every `absorb` row
    still `tier='journal' AND active=1` (`not_in_group`); `bad_supersession`.
+
+   **6½. The stored gist's bounds**, for `promote` by reference alone — `bounds`, naming the limit it
+   applied. Last, because only the stored row can answer it: no other rung's answer depends on the
+   spelling, and the count is disclosed only to a caller whose receipt passed.
 7. **Mutate**, in one transaction.
 
 **Rung 6's absorb check has exactly one producer, and round 10 found it had no error.** The condition is
@@ -2398,7 +2425,7 @@ behaviour. Every such distinction gets its own code, or a declared field with a 
 | −32002 | `no_read_receipt` | no receipt for `(session_id, client_kind, memory_uuid, version)` (invariant 9) | `{uuids, hint:'re-read it through fetch or next_group'}` — **logs an event per uuid**. One hint for both modes, each of which has exactly one of those two verbs |
 | −32003 | `inactive_row` | `amend` or `retire` of a row that is already `active=0` | `{uuid, state}` with `state ∈ superseded \| retired` — the two `active=0` members of the tool surface's `live \| superseded \| retired` vocabulary (§"MCP tool surface"). Never `live`: this code fires only on a row already `active=0`, and `live` means `active=1`, so a raise site that produced it would itself be the bug this payload exists to catch |
 | −32004 | `bad_supersession` | self-edge, cycle, target retired-outright, edge already set, or depth cap hit | `{uuid, target, reason}` |
-| −32005 | `bounds` | gist over `gist_max_tokens`, empty gist or content, `limit` or list size out of range — and, on the `knowledge_*` methods, a blank knowledge-base name, a `knowledge_add` `path` that is absent, is not a directory, or is degenerate (`knowledge-index.md` §8.6), a `knowledge_add` `max_file_bytes` outside the range configuration declares, or a `knowledge_add` `regenerate` that is empty, whitespace only or over 500 code points. Those four reuse this code rather than minting their own because this is the rejection of a *parameter value*, decided with no store state consulted: the root check reads the filesystem, but nothing about its answer depends on what any corpus holds, and the remedy for all four is the same call with a different value for the field `data` names. **The size cap is the one worth naming explicitly**, since its range comes from the configuration schema and `bad_config` is therefore the easy mistake — that code means a *stored or configured* value is unusable and points at a file to fix, which is the wrong place to send a caller that typed a number | `{field, limit, actual}` |
+| −32005 | `bounds` | gist over `gist_max_tokens`, empty gist or content, `limit` or list size out of range, a `promote` given one of `gist` and `content` without the other or neither with two or more `absorb` rows, and — by reference, decided at the consolidator ladder's rung 6½ — a stored gist over either gist bound — and, on the `knowledge_*` methods, a blank knowledge-base name, a `knowledge_add` `path` that is absent, is not a directory, or is degenerate (`knowledge-index.md` §8.6), a `knowledge_add` `max_file_bytes` outside the range configuration declares, or a `knowledge_add` `regenerate` that is empty, whitespace only or over 500 code points. Those four reuse this code rather than minting their own because this is the rejection of a *parameter value*, decided with no store state consulted: the root check reads the filesystem, but nothing about its answer depends on what any corpus holds, and the remedy for all four is the same call with a different value for the field `data` names. **The size cap is the one worth naming explicitly**, since its range comes from the configuration schema and `bad_config` is therefore the easy mistake — that code means a *stored or configured* value is unusable and points at a file to fix, which is the wrong place to send a caller that typed a number | `{field, limit, actual}` |
 | −32010 | `group_unknown` | `group_id` not in the store | `{group_id}` |
 | −32011 | `group_expired` | its run is `expired`/`abandoned`/`taken_over`, belongs to a different `(session_id, pid)` owner, or is `active` with `expires_at < now` | `{group_id, run_status, expires_at, effective_status}` — `run_status` is the **stored** status and `effective_status` is `'expired'` whenever the lease has passed. The call writes no status; only `plan_groups` does. Recovery is `next_group`, which replans an effectively-expired run for **any** caller including its owner — and which answers `{busy: true}` when another worker has taken the store over, since a displaced worker must stop rather than replan against a live holder |
 | −32012 | `group_complete` | every member already dispositioned | `{group_id}` |
@@ -2500,7 +2527,8 @@ The five verbs above, as `memory_search`, `memory_fetch`, `memory_remember`, `me
   effectively-active run belonging to a **different `(session_id, pid)` owner** yields
   `{busy: true, holder_session, holder_pid, expires_at}` from `next_group` — but an **explicit**
   `plan_groups` call **takes that run over**, closing it `taken_over`, because a human invoking the skill
-  again is the only available evidence that its holder has stopped (§"Consolidation lifecycle"). The
+  again, or the skill's loop acting on the holder's own final report, is the only available evidence that its
+  holder has stopped (§"Consolidation lifecycle"). The
   pair rather than the session, because two consolidators launched from one kiro session now share a
   `session_id`; `holder_pid` is returned so same-session contention is diagnosable rather than silent.
 

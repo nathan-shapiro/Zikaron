@@ -1113,10 +1113,11 @@ creating a database at `add`, on a file nothing else has opened, stay deferred (
 §"The service's connections").
 
 **This is deliberately a *weaker* test than the consolidation lease uses, and the difference is the
-point.** The consolidation lease is taken over only by an explicit human reinvocation through
-`plan_groups`, on the reasoning that a human act is the only liveness evidence that exists (FINDINGS
-open question 10, M10's takeover bridge). That standard is right there because a spurious takeover
-destroys a worker's in-flight *reasoning*. An indexer has no reasoning in flight: it is code walking a
+point.** The consolidation lease is taken over only through `plan_groups`, on evidence from outside
+the store — a human reinvoking the skill, or the skill's loop acting on the holder's own final report
+— on the reasoning that no liveness evidence exists inside it (FINDINGS open question 10, M10's
+takeover bridge). That standard is right there because a spurious takeover destroys a worker's
+in-flight *reasoning*. An indexer has no reasoning in flight: it is code walking a
 filesystem, and a spurious reclaim costs one rescan, which §6.4 makes idempotent. A pid-aliveness probe
 is therefore sufficient here where it would not be there. A lock whose `lock_host` differs from the
 current host is **never auto-reclaimed** — pid liveness is meaningless across hosts — and is reported by

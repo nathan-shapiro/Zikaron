@@ -163,6 +163,25 @@ def _reject_bounds(field: str, limit: int, actual: int) -> ZikaronError:
     return ZikaronError(ErrorCode.BOUNDS, field=field, limit=limit, actual=actual)
 
 
+def check_gist(gist: str, *, encoder: Encoder, gist_max_tokens: int) -> int:
+    """Hold a gist to both of its bounds and return its token count.
+
+    Raises:
+        ZikaronError: `BOUNDS` if `gist` exceeds `GIST_MAX_CHARACTERS` (reported against field
+            `gist.characters`) or `gist_max_tokens` (against `gist`), each naming the limit and
+            the actual count; the field carries the unit because the payload does not, and two
+            bounds on one field would otherwise be indistinguishable. Characters are checked
+            first: no tokenizer is needed for them, and they are the unit a writer can count.
+    """
+    gist_units = utf16_units(gist)
+    if gist_units > GIST_MAX_CHARACTERS:
+        raise _reject_bounds("gist.characters", GIST_MAX_CHARACTERS, gist_units)
+    gist_tokens = encoder.count_tokens(gist)
+    if gist_tokens > gist_max_tokens:
+        raise _reject_bounds("gist", gist_max_tokens, gist_tokens)
+    return gist_tokens
+
+
 def _non_whitespace_length(text: str) -> int:
     """How many non-whitespace characters `text` holds — the quantity "non-empty" bounds.
 
@@ -338,17 +357,7 @@ def plan_chunks(
     if content_length == 0:
         raise _reject_bounds("content", 1, 0)
 
-    # Characters before tokens, for two reasons. It is the cheaper check — no tokenizer — and it is
-    # the more actionable rejection, since an agent can count the characters it just wrote and
-    # cannot count WordPiece tokens. The field name carries the unit because the error payload does
-    # not: two bounds on one field reporting only a limit and an actual would be indistinguishable.
-    gist_units = utf16_units(gist)
-    if gist_units > GIST_MAX_CHARACTERS:
-        raise _reject_bounds("gist.characters", GIST_MAX_CHARACTERS, gist_units)
-
-    gist_tokens = encoder.count_tokens(gist)
-    if gist_tokens > gist_max_tokens:
-        raise _reject_bounds("gist", gist_max_tokens, gist_tokens)
+    gist_tokens = check_gist(gist, encoder=encoder, gist_max_tokens=gist_max_tokens)
 
     content_budget = (
         encoder.max_sequence_tokens - encoder.n_special_tokens - gist_tokens - SEPARATOR_TOKENS

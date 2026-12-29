@@ -683,7 +683,10 @@ when it wants the detail, and can search when the injected few are not enough.
 
 **Consolidating.** Ask the agent to consolidate project memory once the journal has built up — after a
 stretch of real work, or at the end of a task. It loads the shipped skill and spawns the consolidator.
-If a run ever seems stuck, ask again: a second invocation takes the abandoned run over and replans.
+A consolidator may stop before the journal is done — on a large backlog it decides that itself — and
+the session then spawns the next one, without asking, until the run is finished, and tells you once
+at the end. If a run ever seems stuck, ask again: a second invocation takes the abandoned run over and
+replans.
 
 ### Knowledge bases: searching what the project wrote down
 

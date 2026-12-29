@@ -1837,15 +1837,17 @@ truncation. `design/architecture.md` §"Errors" carries the codes.
     `expired`, and ownership decides which of the other two it is. The third value exists because a takeover is
     a **supported operation** rather than a fault (`architecture.md` §"Consolidation lifecycle": no evidence
     inside the store distinguishes a dead consolidator from a slow one, so a human reinvoking the consolidation
-    skill is the evidence), and folding it into `abandoned` would make the two indistinguishable in the
-    one case that matters — a user retrying in one kiro session produces the same `session_id` and only a
-    different pid.
+    skill, or the skill's loop acting on the holder's own final report, is the evidence), and folding it into
+    `abandoned` would make the two indistinguishable in the one case that matters — a user retrying in one kiro
+    session produces the same `session_id` and only a different pid. Under kiro the skill's loop produces it
+    too, and discards nothing, so `taken_over` says a run was displaced, not that work was lost.
 
     **How a model relates to this transition, stated precisely, because the loose version is wrong.** A human
-    invoking the skill supplies a fresh consolidator client, and that client — not the model — calls explicit
-    `plan_groups` when the model first requests a serve, at most once successfully per process. So a model
-    confined to the configured tool surface cannot *request* this transition: `plan_groups` is in neither tool
-    set, and `next_group`, which is in one, refuses a foreign unexpired run with `{busy: true}`. It can
+    invoking the skill, or the skill's loop spawning the next consolidator, supplies a fresh consolidator
+    client, and that client — not the model — calls explicit `plan_groups` when the model first requests a
+    serve, at most once successfully per process. So a model confined to the configured tool surface cannot
+    *request* this transition: `plan_groups` is in neither tool set, and `next_group`, which is in one,
+    refuses a foreign unexpired run with `{busy: true}`. It can
     nonetheless *reach* the transition indirectly, since asking for a serve is what causes the client's own
     call. Saying "no model can reach this transition" would therefore be false — what holds is that none can
     ask for it.
