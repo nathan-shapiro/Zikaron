@@ -35,7 +35,13 @@ from zikaron.core.records.memory import Rewrite
 from zikaron.service.context import ServiceContext
 from zikaron.service.envelope import ResolvedEnvelope
 from zikaron.service.methods import Access, Method
-from zikaron.service.params import call_params, require_int, require_object, require_str
+from zikaron.service.params import (
+    call_params,
+    optional_str,
+    require_int,
+    require_object,
+    require_str,
+)
 from zikaron.service.serialize import (
     ConflictRecordJson,
     GroupRecordJson,
@@ -333,13 +339,43 @@ async def consolidator_promote(
     envelope: ResolvedEnvelope,
     params: dict[str, object],
 ) -> PromotedResult | GroupConflictResult:
-    """`memory_apply_promote(group_id, gist, content, absorb) -> Promoted | GroupConflict`."""
-    rewrite = Rewrite(gist=require_str(params, "gist"), content=require_str(params, "content"))
+    """`memory_apply_promote(group_id, gist?, content?, absorb) -> Promoted | GroupConflict`.
+
+    `gist` and `content` come together or not at all; neither, with one `absorb` row, promotes it
+    in place by reference. That form's first encoder call — the stored gist's token count — falls
+    inside the transaction, so it waits for the model's load first, as `next_group` does.
+    """
+    gist = optional_str(params, "gist")
+    content = optional_str(params, "content")
+    rewrite: Rewrite | None
+    if gist is not None and content is not None:
+        rewrite = Rewrite(gist=gist, content=content)
+    elif gist is None and content is None:
+        rewrite = None
+    else:
+        raise ZikaronError(
+            ErrorCode.BOUNDS,
+            field="gist" if gist is None else "content",
+            limit="given with the other, or both omitted",
+            actual=None,
+        )
+    group_id = require_str(params, "group_id")
+    absorb = _absorb_list(params)
+    if rewrite is None:
+        if len(absorb) > 1:
+            raise ZikaronError(
+                ErrorCode.BOUNDS,
+                field="absorb",
+                limit="one row when gist and content are omitted",
+                actual=len(absorb),
+            )
+        if ctx.encoder_load is not None:
+            await asyncio.to_thread(ctx.encoder_load.failure)
     outcome = await promote(
         db,
-        group_id=require_str(params, "group_id"),
+        group_id=group_id,
         rewrite=rewrite,
-        absorb=_absorb_list(params),
+        absorb=absorb,
         call=_consolidation_call(ctx, envelope),
     )
     if isinstance(outcome, GroupConflict):

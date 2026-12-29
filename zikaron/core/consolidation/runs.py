@@ -50,9 +50,10 @@ class RunStatus(StrEnum):
 
     `ABANDONED` and `TAKEN_OVER` are one producer discriminated by one test — an explicit
     `plan_groups` closing an unexpired run, called by its owner or by somebody else. Both are
-    recorded because a takeover is a supported operation with a real cost (the displaced worker's
-    work in progress), and because in the likeliest case nothing else distinguishes them: a user
-    retrying the skill in one kiro session presents the same `session_id` and only a different pid.
+    recorded because a takeover is a supported operation — costing the displaced worker's work in
+    progress, or nothing when the skill's loop takes over a predecessor that already reported — and
+    because in the likeliest case nothing else distinguishes them: a user retrying the skill in one
+    kiro session presents the same `session_id` and only a different pid.
     """
 
     ACTIVE = "active"

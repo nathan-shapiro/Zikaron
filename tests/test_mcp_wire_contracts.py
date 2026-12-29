@@ -227,6 +227,18 @@ async def test_each_primary_tool_sends_its_exact_wire_method_and_params(
             {"group_id": "g1", "gist": "g", "content": "c", "absorb": []},
         ),
         _ToolCase(
+            "zikaron_memory_promote",
+            {"group_id": "g1", "absorb": []},
+            "memory_apply_promote",
+            {"group_id": "g1", "gist": None, "content": None, "absorb": []},
+        ),
+        _ToolCase(
+            "zikaron_memory_promote",
+            {"group_id": "g1", "gist": None, "content": None, "absorb": []},
+            "memory_apply_promote",
+            {"group_id": "g1", "gist": None, "content": None, "absorb": []},
+        ),
+        _ToolCase(
             "zikaron_memory_discard",
             {"group_id": "g1", "absorb": [], "reason": "not useful"},
             "memory_apply_discard",

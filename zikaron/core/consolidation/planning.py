@@ -9,8 +9,8 @@ it, and four things happen in that transaction, in this order, which is what enf
    is the only producer of all three, which is what makes them one decision rather than several
    rules whose conditions could all be true of one run. **An explicit call takes the run over**: no
    evidence inside the store separates a dead consolidator from a slow one, so a human invoking the
-   skill again is the evidence, and `next_group` — the path a *model* uses — still refuses a
-   stranger.
+   skill again, or the skill's loop acting on the holder's own final report, is the evidence, and
+   `next_group` — the path a *model* uses — still refuses a stranger.
 2. **Create the new run**, owned by `(session_id, pid)` with a fresh lease. It is only after step 1
    that this can be done without there being two effectively-active runs for an instant.
 3. **Persist the groups** — the snapshot's plan if its input has not moved, else a plan computed
@@ -47,7 +47,10 @@ def _closing_status(previous: Run, *, call: ConsolidationCall, at: str) -> RunSt
     **is** its owner — a worker deliberately restarting its own run — and `taken_over` when it is
     not. The third value exists so those last two stay distinguishable: they have different costs,
     and in the likeliest case nothing else on the row separates them, since a user retrying the
-    skill in one kiro session presents the same `session_id` and only a different pid.
+    skill in one kiro session presents the same `session_id` and only a different pid. Under kiro
+    the skill's own loop is a takeover too — each next consolidator has a process of its own and
+    takes over a predecessor that has already reported — so `taken_over` says a run was displaced,
+    not that work was lost.
     """
     if previous.has_lapsed(at=at):
         return RunStatus.EXPIRED
@@ -207,15 +210,17 @@ async def plan_groups(db: aiosqlite.Connection, *, call: ConsolidationCall, pool
     it answers *is this process alive*, never *will this worker make progress*, pid reuse can return
     a false alive and prolong the very lockout being diagnosed, and the service and the client are
     not guaranteed a shared pid namespace. The evidence that settles it is outside the store
-    altogether: a human invoking the consolidation skill a second time. Refusing would pin the store
-    for up to `run_lease` on a worker that has stopped.
+    altogether: a human invoking the consolidation skill a second time, or the skill's loop spawning
+    the next consolidator on the last one's own report. Refusing would pin the store for up to
+    `run_lease` on a worker that has stopped.
 
     **Nothing the displaced worker does can land, and that is the ladder's property rather than a
     hope.** Rung 2 requires a group's run to be owned by the caller *and* effectively active, so the
     displaced worker's next `merge`/`promote`/`discard` is refused `group_expired` before touching a
     row, and its next `next_group` finds the new run foreign and stops. It loses its reasoning in
-    progress — what the human chose to discard — and no journal row, since undispositioned members
-    stay `tier='journal' AND active=1` and are replanned.
+    progress — what the human chose to discard, and nothing when the loop takes over a predecessor
+    that already reported — and no journal row, since undispositioned members stay
+    `tier='journal' AND active=1` and are replanned.
 
     `next_group` does not come through here: it calls `plan_within_transaction` inside its own serve
     transaction, having established in that transaction that no effectively-active run exists.

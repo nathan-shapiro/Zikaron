@@ -8,7 +8,9 @@ thing that can displace it.
 The reasoning behind the mechanism, restated because it is what makes an unconditional takeover
 safe rather than reckless: nothing inside the store can tell a stopped worker from a slow one — a
 lease is a timer, and a pid check answers whether a process exists, not whether it will progress.
-The one piece of real liveness evidence is outside the store: a human invoking the skill again.
+The real liveness evidence is outside the store: a human invoking the skill again, or the skill's
+loop spawning the next consolidator on the last one's own report
+(`test_install_consolidator_loop.py`).
 So an explicit `memory_plan_groups` takes the run over, and the displaced run is closed
 `taken_over` rather than `abandoned`, because a user retrying in one kiro session presents the
 same
@@ -183,7 +185,8 @@ async def test_reinvoking_consolidation_takes_over_a_stranded_run(project: Path)
     )
 
     # A stranger cannot simply serve itself the work: that is what makes the explicit takeover the
-    # only path, and therefore what makes a human's second invocation the evidence it rests on.
+    # only path, and therefore what the takeover rests on is the evidence behind that call — here,
+    # a human's second invocation.
     busy = _result(
         project,
         "memory_next_group",

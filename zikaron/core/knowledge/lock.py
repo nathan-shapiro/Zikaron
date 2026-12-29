@@ -1,8 +1,9 @@
 """At most one indexer per knowledge base, as three `meta` rows and a liveness probe.
 
 **This is deliberately a weaker test than the consolidation lease uses, and the difference is the
-point.** That lease is taken over only by an explicit human act, because a spurious takeover there
-destroys a worker's in-flight *reasoning*. An indexer has no reasoning in flight: it is code
+point.** That lease is taken over only on evidence from outside the store — a human reinvoking the
+skill, or the skill's loop acting on the holder's own final report — because a spurious takeover
+there destroys a worker's in-flight *reasoning*. An indexer has no reasoning in flight: it is code
 walking a filesystem, and a wrongly reclaimed lock costs one rescan, which resuming from the
 `files` table makes idempotent. So a probe of whether the recorded process is alive is enough here
 where it would not be there.

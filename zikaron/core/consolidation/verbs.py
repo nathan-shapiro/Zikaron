@@ -21,12 +21,15 @@ member table at response time rather than tracked, which is what makes it shrink
 The preflight is where `gist_max_tokens` is enforced — rung 1, before the store is touched — and
 where the embedding happens, and holding SQLite's write lock across a model load is what the whole
 outside-the-transaction rule exists to avoid. `promote`'s form, though, can only be decided from
-authorized state *inside* the transaction, since it turns on whether the sole absorbed row's stored
-prose is byte-identical to the arguments. So an in-place promotion embeds a vector it then does not
-use: a few milliseconds on a manually-invoked, rare, unwaited call, in exchange for the form being
-decided once, from state that has been version-checked. Deciding it from a pre-transaction read
-would have been sound — a matching version implies unchanged prose — but it buys nothing and adds a
-disagreement between two reads that would have to be handled somewhere.
+authorized state *inside* the transaction when the caller gave prose, since it turns on whether the
+sole absorbed row's stored prose is byte-identical to the arguments. So an in-place promotion
+spelled that way embeds a vector it then does not use: a few milliseconds on a manually-invoked,
+rare, unwaited call, in exchange for the form being decided once, from state that has been
+version-checked. Deciding it from a pre-transaction read would have been sound — a matching version
+implies unchanged prose — but it buys nothing and adds a disagreement between two reads that would
+have to be handled somewhere. A promotion by reference gives no prose, so it runs no preflight at
+all; its gist bounds are checked on the stored gist inside the transaction, after the version
+check.
 """
 
 from collections.abc import Sequence
@@ -60,7 +63,7 @@ from zikaron.core.events import (
     PromoteForm,
     PromoteRole,
 )
-from zikaron.core.indexing import vectors, writes
+from zikaron.core.indexing import chunking, vectors, writes
 from zikaron.core.indexing.chunking import ChunkPlan
 from zikaron.core.indexing.writes import PreparedIndex
 from zikaron.core.records import memory as records
@@ -288,17 +291,19 @@ async def promote(
     db: aiosqlite.Connection,
     *,
     group_id: str,
-    rewrite: Rewrite,
+    rewrite: Rewrite | None,
     absorb: Sequence[NamedRow],
     call: ConsolidationCall,
 ) -> PromoteOutcome:
     """Create a long-term record from part or all of a group, or lift one member where it stands.
 
-    **Which form runs is determined by the payload, not guessed**: exactly one `absorb` row whose
-    stored gist and content are byte-identical to the arguments flips that row's tier in place, and
-    anything else inserts a new long-term record and retires every absorbed row with `superseded_by`
-    set to the new uuid. The version bumps in both forms — invariant 8 makes a tier flip a real
-    mutation, because a primary agent may be amending the row concurrently.
+    **Which form runs is determined by the payload, not guessed.** No `rewrite` — the caller passed
+    neither gist nor content, and rung 1 has held it to one `absorb` row — lifts that row in place
+    by reference. Exactly one `absorb` row whose stored gist and content are byte-identical to the
+    arguments lifts it in place too, the same form spelled the old way. Anything else inserts a new
+    long-term record and retires every absorbed row with `superseded_by` set to the new uuid. The
+    version bumps in every form — invariant 8 makes a tier flip a real mutation, because a primary
+    agent may be amending the row concurrently.
 
     Event cardinality differs between the forms and is fixed rather than left to this
     implementation. `new_row` emits one `created` event plus one `absorbed` event per absorbed row.
@@ -309,9 +314,39 @@ async def promote(
         `Promoted` with the long-term record's uuid and version, or `GroupConflict`.
 
     Raises:
-        ZikaronError: as `merge`, minus `BAD_MERGE_TARGET` — this verb names no target.
+        ZikaronError: as `merge`, minus `BAD_MERGE_TARGET` — this verb names no target; and, by
+            reference, `BOUNDS` when `absorb` names more than one row, or when the stored gist is
+            over either gist bound — the latter the ladder's last rung, after the version check,
+            since only the stored row can answer it.
     """
+    if rewrite is None and len(absorb) > 1:
+        # Flipping one row would still disposition every member named, leaving the others recorded
+        # as promoted while they stay in the journal — so the bound is the verb's own as well.
+        raise ZikaronError(
+            ErrorCode.BOUNDS,
+            field="absorb",
+            limit="one row when gist and content are omitted",
+            actual=len(absorb),
+        )
     named = NamedRows(absorb=tuple(absorb))
+    if rewrite is None:
+
+        async def by_reference(connection: aiosqlite.Connection) -> PromoteOutcome:
+            authorized = await authorization.authorize(
+                connection, group_id=group_id, named=named, call=call, verb="promote"
+            )
+            if isinstance(authorized, GroupConflict):
+                return authorized
+            chunking.check_gist(
+                authorized.absorbed[0].gist,
+                encoder=call.index.encoder,
+                gist_max_tokens=call.index.gist_max_tokens,
+            )
+            return await _apply_in_place_promote(connection, authorized=authorized, call=call)
+
+        return await transactions.in_one_transaction(
+            db, by_reference, failure=_failure_map("promote")
+        )
     prepared = await writes.prepare(rewrite, index=call.index)
 
     async def work(connection: aiosqlite.Connection) -> PromoteOutcome:
@@ -347,7 +382,7 @@ async def _apply_in_place_promote(
 ) -> Promoted:
     """Rung 7 for `promote`'s in-place form: flip the tier, log one event, close.
 
-    No index work at all: the prose is byte-identical to what is stored, `memory_fts` indexes `gist`
+    No index work at all: no prose changes in either spelling, `memory_fts` indexes `gist`
     and `content` only, and `tier` appears in neither index — so there is nothing to rebuild, and
     rebuilding it anyway would rewrite chunks under a possibly-changed `chunk_max_tokens` for no
     gain.

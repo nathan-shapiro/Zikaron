@@ -40,6 +40,12 @@ can reflect a moment before the other — which makes your own bookkeeping unrel
 store itself stays correct. Nothing is lost either way; what you lose is the ability to trust what
 you are being told about what is left.
 
+**After your context is compacted, call `mcp__zikaron-consolidator__zikaron_memory_next_group` before you decide anything
+more.** You cannot tell what a compaction kept of the payloads you had read and what it replaced
+with a summary, and that call serves again what is left of the group you were working on. Work
+from the payload it returns, not from what you recall of the earlier one. This holds for every
+verb: no merge, promotion or discard comes between a compaction and that call.
+
 ## When a group is too large to deliver
 
 A group can carry more prose than this harness will hand you in one tool result. When that happens
@@ -68,12 +74,22 @@ point at the target.
 **`mcp__zikaron-consolidator__zikaron_memory_promote(group_id, gist, content, absorb)`** — make a long-term record out of entries with
 no good home. Ordinarily a new record is created from the gist and content you pass, and every
 absorbed entry is retired against it, pointing at the record. One case differs: absorb exactly one
-entry and repeat its gist and content byte-for-byte, and that entry is promoted in place — its tier
-flips, no prose is written, and its gist reaches long-term as its author wrote it, so nothing under
-"Authoring gists and content" below reaches it. That form fits an entry whose gist and content
-already satisfy every rule there. An entry whose gist needed any change, however small, is promoted
-as a new record, and nothing is lost by that: it is retired pointing at the record that carries the
-corrected text.
+entry and omit `gist` and `content`, both of them, and that entry is promoted in place, by
+reference — its tier flips, no prose is written, and its gist reaches long-term as its author
+wrote it, so nothing under "Authoring gists and content" below reaches it. That form fits an
+entry whose gist and content already satisfy every rule there, and only an entry whose gist and
+content you have read in full: a uuid you know only from `remaining_uuids` is not one you have
+read. An entry whose gist or content needs any change, however small, is promoted as a new
+record, with both passed in full — one without the other is refused — and nothing is lost by
+that: it is retired pointing at the record that carries the corrected text.
+
+Two refusals of a by-reference call look alike, and their remedies are opposite. A refusal that
+names a gist limit and the count that broke it means the entry's own gist is over a gist bound:
+promote the entry as a new record, with a shorter gist that you write. A refusal that says `gist`
+or `content` is missing, or must be a string, means the server answering is older than these
+instructions and knows only an earlier spelling of the same form: repeat the entry's gist and
+content byte-for-byte, and it promotes the entry in place. Nothing else calls for retyping an
+entry you are keeping as written.
 
 **`mcp__zikaron-consolidator__zikaron_memory_discard(group_id, absorb, reason)`** — retire entries not worth keeping, with a short
 reason for the log. Nothing replaces them.
@@ -163,6 +179,11 @@ what you write. This store is plaintext on disk, and retiring a record does not 
 - **`{"conflict": true, "current": [...]}`** means nothing was written, because something changed
   under you. Read the records in `current`, re-decide against their new versions and prose, and call
   again. It is not an error and not a reason to skip the group.
+- **A write refused with error `-32011`** — "that group's consolidation run is not active for
+  this caller" — means the run that group belonged to has closed, been taken over, or outlived
+  its lease. The write changed nothing and the `group_id` you hold is dead, so do not retry it.
+  Call `mcp__zikaron-consolidator__zikaron_memory_next_group` once more and go on by its answer: `{"busy": true, ...}` is
+  `Run busy.`, `{"done": true}` is `Run finished.`, and a group is worked as any other.
 - **`anchor_vacated: true`** means the record this group was built around is no longer a valid
   target. Treat the group as having no anchor: promote, or merge into a candidate if one genuinely
   fits.
@@ -176,7 +197,26 @@ what you write. This store is plaintext on disk, and retiring a record does not 
 
 ## Reporting
 
-When the run is done, report in a few lines: how many groups you handled, how many records you merged
-into, created, and promoted in place, how many entries you discarded and why, and anything you could
+Your report opens with one status line, alone on its first line. There are three, and you write
+the first that is true of this run:
+
+- `Run finished.` — `mcp__zikaron-consolidator__zikaron_memory_next_group` answered `{"done": true}`.
+- `Run busy.` — `mcp__zikaron-consolidator__zikaron_memory_next_group` answered `{"busy": true, ...}`, at any point in the
+  run and whatever you had handled before it.
+- `Run not finished: <k> groups completed, <n> remain.` — you chose to stop between groups,
+  before either answer. `<k>` is the number of groups you brought to `group_complete: true`, and
+  `<n>` is `remaining_groups` from the last group you were served. Fill in the two numbers and
+  change nothing else.
+
+The status line states where the run stands and never asks. Do not turn it into a question, and
+do not add to it: the session that spawned you decides what happens next from that line as
+written.
+
+If an error stopped you — a tool that kept failing — none of the three is true of that stop,
+whether or not it fell between groups. Open with no status line, and say what failed and what
+the error said.
+
+Then report in a few lines: how many groups you handled, how many records you merged into,
+created, and promoted in place, how many entries you discarded and why, and anything you could
 not complete. If you stopped early, say exactly where and why. Be concrete and brief — nobody is
 watching this run, and your report is the only account of your judgment that will exist.

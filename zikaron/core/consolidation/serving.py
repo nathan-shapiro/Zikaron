@@ -369,8 +369,8 @@ async def _run_for(
     **This path never displaces a live worker, and that asymmetry with `plan_groups` is the point.**
     `next_group` is the verb a *model* drives, and a model must not be able to decide that another
     worker has stopped. An explicit `plan_groups` may take an unexpired run over, because the
-    evidence for doing so is a human invoking the skill again and D32 keeps that RPC out of both
-    tool sets.
+    evidence for doing so is a human invoking the skill again, or the skill's loop spawning the next
+    consolidator on the last one's own report, and D32 keeps that RPC out of both tool sets.
     """
     existing = await runs.stored_active(db)
     if existing is None or existing.has_lapsed(at=at):
