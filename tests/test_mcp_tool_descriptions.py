@@ -130,18 +130,20 @@ async def test_zikaron_memory_next_group_describes_shard_serve_count_and_remaini
     assert required_phrase in description
 
 
-async def test_promote_conditions_the_in_place_form_where_the_call_is_built(
+async def test_promote_conditions_each_kept_half_where_the_call_is_built(
     tmp_path: Path,
 ) -> None:
-    """In-place promotion writes no prose, so no authoring rule reaches the gist it keeps. Stated
+    """A half the consolidator omits is kept as written, so no authoring rule reaches it. Stated
     only in the prompt's authoring section, the condition did not bind: a replay promoted 41
     entries in place, verdicts and an order among them. The description is read as the call is
-    built, so it carries both the fact and the condition."""
+    built, so it carries the fact, the condition per half, and that a half is passed only to
+    change it."""
     flat = " ".join(
         (await _description_of("consolidator", "zikaron_memory_promote", tmp_path)).split()
     )
     assert "no prose is written" in flat
-    assert "fits only an entry whose gist and content already satisfy" in flat
+    assert "omit a half only where the entry's own already satisfies" in flat
+    assert "pass one only if you are changing that half" in flat
 
 
 @pytest.mark.parametrize(

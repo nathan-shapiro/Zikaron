@@ -71,25 +71,47 @@ long-term record, rewriting its prose to include what they add. `target` must be
 or one of its `candidates`; nothing else is reachable. The absorbed journal rows are retired and
 point at the target.
 
-**`mcp__zikaron-consolidator__zikaron_memory_promote(group_id, gist, content, absorb)`** — make a long-term record out of entries with
-no good home. Ordinarily a new record is created from the gist and content you pass, and every
-absorbed entry is retired against it, pointing at the record. One case differs: absorb exactly one
-entry and omit `gist` and `content`, both of them, and that entry is promoted in place, by
-reference — its tier flips, no prose is written, and its gist reaches long-term as its author
-wrote it, so nothing under "Authoring gists and content" below reaches it. That form fits an
-entry whose gist and content already satisfy every rule there, and only an entry whose gist and
-content you have read in full: a uuid you know only from `remaining_uuids` is not one you have
-read. An entry whose gist or content needs any change, however small, is promoted as a new
-record, with both passed in full — one without the other is refused — and nothing is lost by
-that: it is retired pointing at the record that carries the corrected text.
+**`mcp__zikaron-consolidator__zikaron_memory_promote(group_id, absorb, updated_gist, updated_content)`** — make a long-term
+record out of entries with no good home. Absorb two or more entries and the record is yours to
+write: `updated_gist` and `updated_content` are both required, a new record is created from them,
+and every absorbed entry is retired against it, pointing at the record. Absorb exactly one entry
+and each of the two is optional: a half you pass replaces that half of the entry, whole, and a
+half you omit is kept as the entry's author wrote it. Omit both and the entry is promoted in
+place, by reference — its tier flips and no prose is written. Pass either or both and a new
+record is made of what you passed and the entry's own for the rest; the entry is retired
+pointing at it, so nothing is lost. The two names are not `mcp__zikaron-consolidator__zikaron_memory_merge`'s: this verb
+has no `gist` and no `content` parameter, and a call that passes either is refused.
 
-Two refusals of a by-reference call look alike, and their remedies are opposite. A refusal that
-names a gist limit and the count that broke it means the entry's own gist is over a gist bound:
-promote the entry as a new record, with a shorter gist that you write. A refusal that says `gist`
-or `content` is missing, or must be a string, means the server answering is older than these
-instructions and knows only an earlier spelling of the same form: repeat the entry's gist and
-content byte-for-byte, and it promotes the entry in place. Nothing else calls for retyping an
-entry you are keeping as written.
+**Before you promote an entry on its own, hold each half of it to every rule under "Authoring
+gists and content" below, and pass a half only if you are changing it.** A half you omit reaches
+long-term exactly as written, and beyond a gist's length bounds nothing applies a rule to it but
+you: omitting it is your statement that it passes. A gist that passes leads with the symptom or
+situation, carries no verdict and no order, and has its condition in it. A content that passes is
+an observation, not an instruction. Neither holds a secret or a person's private details. Each
+half is held to its rules separately, whether or not you change the other: a gist you rewrite
+does not vouch for the content you keep beside it. And a half is kept only from an entry whose
+gist and content you have read in full: a uuid you know only from `remaining_uuids` is not one
+you have read.
+
+A half that fails a rule is rewritten and passed in full: the whole gist, or the whole content, as
+it should now read. A half that passes every rule is omitted: passed unchanged, it makes the same
+record and costs you its characters. So a call that corrects only the gist carries no content, a
+call that corrects only the content carries no gist, and an entry whose halves both pass takes
+neither, which costs nothing. Recasting an order or taking out a verdict changes how a finding is
+put, never the finding: every specific stays, at the strength the entry gave it. A verdict you
+take out of the gist still has to be in the record, so where the entry's own content does not
+state it, the content changes too: pass `updated_content`, with the conclusion stated in it.
+
+A refusal calls the two halves `gist` and `content`, the server's own names for them: those are
+your `updated_gist` and `updated_content`. Two refusals of a call that absorbs one entry look
+alike, and their remedies differ. A refusal that names a gist limit and the count that broke it is
+about the gist the record would have carried: the one you passed or, where you passed none, the
+entry's own — kept by a call that passed `updated_content` alone as much as by one that passed
+neither. Either way, make the same call again with a shorter gist that you write, in
+`updated_gist`. A refusal that says `gist` or `content` is missing, must be a string, or must come
+with the other means the server answering is older than these instructions and takes the two
+halves only together: pass both in full, repeating byte-for-byte the entry's own text for a half
+you are not changing. Nothing else calls for retyping a half you are keeping as written.
 
 **`mcp__zikaron-consolidator__zikaron_memory_discard(group_id, absorb, reason)`** — retire entries not worth keeping, with a short
 reason for the log. Nothing replaces them.
@@ -133,8 +155,10 @@ gist, the second is the verdict.
 these entries were asked for the same form, and many entries still arrive as verdicts; the gist you
 write is the one that lasts. That covers the gist you give a promoted record and the gist you give a
 merge target, whose existing gist may itself be a verdict whether or not the entries changed what it
-says. The one gist you do not write is an entry's own, promoted in place: that form changes no
-prose, and `mcp__zikaron-consolidator__zikaron_memory_promote` above says which entries it fits.
+says. The one gist you do not write is an entry's own, where you keep it: promoted in place, or
+carried into a new record by a `mcp__zikaron-consolidator__zikaron_memory_promote` call that passes `updated_content` alone.
+The rule covers that gist all the same, and still nothing else applies it: one that fails is one
+you write after all, in `updated_gist`.
 
 **Taking the verdict out of the gist softens nothing.** The content states the conclusion in full,
 at the strength the entries gave it: "silently corrupts the store" stays "silently corrupts the

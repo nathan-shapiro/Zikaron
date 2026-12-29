@@ -182,6 +182,16 @@ def check_gist(gist: str, *, encoder: Encoder, gist_max_tokens: int) -> int:
     return gist_tokens
 
 
+def check_present(field: str, text: str) -> None:
+    """Refuse prose that is empty or whitespace-only.
+
+    Raises:
+        ZikaronError: `BOUNDS` against `field`, a limit of 1 and an actual of 0.
+    """
+    if _non_whitespace_length(text) == 0:
+        raise _reject_bounds(field, 1, 0)
+
+
 def _non_whitespace_length(text: str) -> int:
     """How many non-whitespace characters `text` holds — the quantity "non-empty" bounds.
 
@@ -350,12 +360,8 @@ def plan_chunks(
             the model's cap, which is a defect in this module rather than something a caller can
             fix by rewriting its prose.
     """
-    gist_length = _non_whitespace_length(gist)
-    if gist_length == 0:
-        raise _reject_bounds("gist", 1, 0)
-    content_length = _non_whitespace_length(content)
-    if content_length == 0:
-        raise _reject_bounds("content", 1, 0)
+    check_present("gist", gist)
+    check_present("content", content)
 
     gist_tokens = check_gist(gist, encoder=encoder, gist_max_tokens=gist_max_tokens)
 

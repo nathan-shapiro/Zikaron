@@ -1,10 +1,11 @@
-"""The consolidate skill's loop and the by-reference promotion, as the shipped texts say them.
+"""The consolidate skill's loop and promotion's kept halves, as the shipped texts say them.
 
-Default tier, unmarked. `design/build-plan.md` §M47 made memory-reviewer the author of this wording,
-written into `reviews/m47-consolidator-build-review.md` §"Wording" before the code that ships it;
-each fenced block there is checked here against what ships, so the two cannot drift apart. The
-rest of this file pins what the loop rests on: the error a displaced consolidator is shown, the
-closing conditions, and that nothing tells a consolidator when to stop.
+Default tier, unmarked. `design/build-plan.md` §M47 and §M48 made memory-reviewer the author of
+this wording, written into each milestone's build review §"Wording" before the code that ships it;
+each fenced block that still ships is checked here against what ships, so the two cannot drift
+apart. M48's blocks replace M47's blocks 4 and 7. The rest of this file pins what the loop and the
+kept halves rest on: the error a displaced consolidator is shown, the closing conditions, that
+nothing tells a consolidator when to stop, and that a half is passed only when it changes.
 """
 
 import ast
@@ -28,9 +29,13 @@ def _flat(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _wording_block(number: int) -> str:
-    """The fenced block of subsection `number` of the build review's wording section."""
-    review = (_ROOT / "reviews" / "m47-consolidator-build-review.md").read_text(encoding="utf-8")
+_M47: Final = "m47-consolidator-build-review.md"
+_M48: Final = "m48-promote-rewrite-build-review.md"
+
+
+def _wording_block(number: int, review_file: str = _M47) -> str:
+    """The fenced block of subsection `number` of a build review's wording section."""
+    review = (_ROOT / "reviews" / review_file).read_text(encoding="utf-8")
     wording = review.split("\n## Wording", 1)[1].split("\n## Round", 1)[0]
     subsection = wording.split(f"\n### {number}. ", 1)[1].split("\n### ", 1)[0]
     return str(re.findall(r"\n```\n(.*?)\n```", subsection, re.DOTALL)[0])
@@ -44,10 +49,11 @@ def _promote_description() -> str:
     raise AssertionError("no zikaron_memory_promote in zikaron/mcp/consolidator.py")
 
 
-def test_the_prompt_ships_its_four_blocks_as_written() -> None:
+def test_the_prompt_ships_its_blocks_as_written() -> None:
     prompt = _flat(CONSOLIDATOR_PROMPT)
-    for number in (1, 2, 3, 4):
-        assert _flat(_wording_block(number)) in prompt, f"wording block {number}"
+    for number, review_file in ((1, _M47), (2, _M47), (3, _M47), (1, _M48), (2, _M48)):
+        block = _wording_block(number, review_file)
+        assert _flat(block) in prompt, f"wording block {number} of {review_file}"
 
 
 def test_the_skill_ships_its_two_blocks_as_written() -> None:
@@ -58,7 +64,7 @@ def test_the_skill_ships_its_two_blocks_as_written() -> None:
 
 
 def test_the_promote_description_is_the_block_as_written() -> None:
-    assert _flat(_promote_description()) == _flat(_wording_block(7))
+    assert _flat(_promote_description()) == _flat(_wording_block(3, _M48))
 
 
 def test_the_displaced_consolidator_is_shown_the_code_and_message_it_will_meet() -> None:
@@ -76,6 +82,19 @@ def test_each_closing_condition_ends_the_loop_once() -> None:
     phrase appears nowhere else, so a closing bullet that loses it, or a fifth use of it, is
     seen."""
     assert _flat(_SKILL).count("ends the loop") == 4
+
+
+def test_a_half_is_passed_only_when_it_changes() -> None:
+    """A verbatim promotion stays free (operator, 2026-12-29): the prompt says a half goes in the
+    call only when it changes, what passing one unchanged costs, and that passing neither costs
+    nothing."""
+    prompt = _flat(CONSOLIDATOR_PROMPT)
+    for clause in (
+        "pass a half only if you are changing it",
+        "passed unchanged, it makes the same record and costs you its characters",
+        "takes neither, which costs nothing",
+    ):
+        assert clause in prompt
 
 
 def test_nothing_tells_a_consolidator_when_to_stop() -> None:

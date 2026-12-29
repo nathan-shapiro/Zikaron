@@ -256,12 +256,14 @@ class TestTheRulesEachTextCarriesAlone:
         assert "softens nothing" in flat
         assert "does not become" in flat, "and the pair that makes it checkable"
 
-    def test_the_consolidator_is_told_in_place_promotion_applies_no_rule(self) -> None:
-        """The verb paragraph is where the form is chosen, so the fact lives there; the authoring
-        section only acknowledges the one gist the consolidator does not write."""
+    def test_the_consolidator_is_told_a_kept_half_is_its_own_to_check(self) -> None:
+        """The verb paragraph is where the halves are chosen, so the fact and the check live there;
+        the authoring section names the gist the consolidator keeps and puts its rule on it."""
         flat = _flat(CONSOLIDATOR_PROMPT)
         assert "no prose is written" in flat
+        assert "omitting it is your statement that it passes" in flat
         assert "The one gist you do not write" in flat
+        assert "The rule covers that gist all the same" in flat
 
     def test_only_the_policy_tells_the_primary_agent_when_to_search(self) -> None:
         """The consolidator has no search tool, so a recall rule there would name a capability it

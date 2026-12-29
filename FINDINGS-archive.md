@@ -3250,6 +3250,9 @@ Plan:
 
 
 ## References
+- **M48's reviews, evidence and re-run (2026-12-29)** — `reviews/m48-promote-rewrite-brief-review.md`,
+  `reviews/m48-promote-rewrite-build-review.md` (its §"Wording" is the shipped prompt and
+  description text), `research/m48-build-evidence.md` and `research/m48-live-run.md`.
 - **M47's reviews and live run (2026-12-29)** — `reviews/m47-consolidator-brief-review.md`,
   `reviews/m47-consolidator-build-review.md` and `research/m47-live-run.md` (the skill's loop held
   in five stub passes; 44 promotions by reference carried no prose, each read first, and kept the
@@ -7907,6 +7910,34 @@ amended with `research/huggingface-hub-2-upgrade.md` and a corrected cache-layou
 coverage slowdown asked about is measured absent
 (`research/coverage-slowdown-reports-2026-12.md`, the section under its title), and that note
 ships with the release.
+
+## M48 as built (written 2026-12-29, in the pull request that releases `0.4.7`)
+
+**M48** (2026-12-29): a one-entry promotion keeps the entry's own prose unless the consolidator
+passes `updated_gist` or `updated_content`, and passes a half only if it changes it (operator); the
+service composes the record from a pool-lease read of the entry, written only at the version the
+read saw, and a kept gist over its bound is refused at rung 6½; the tool refuses M47's `gist` and
+`content`. Brief `design/build-plan.md` §M48; reviews `reviews/m48-promote-rewrite-brief-review.md`
+(APPROVED, round 4) and `-build-review.md`, whose §"Wording" is memory-reviewer's text for the
+prompt and the description (APPROVED, round 2), every nit applied; mutations in
+`research/m48-build-evidence.md`; the re-run of M47's snapshot in `research/m48-live-run.md` —
+verbatim promotions carried no prose and every kept half was read first, the gist bar held, and
+the content bar was crossed: the 21 reference entries promoted alone kept their content byte for
+byte, while 6 other contents and 4 gists were corrected, 2 of the 6 content rewrites changing a
+fact. The operator kept promotion by reference (2026-12-29).
+
+## M47 as built (written 2026-12-29, once it landed through PR #55 as `fdf2d37`)
+
+**M47** (2026-12-29): a consolidator that stops partway is replaced without asking — each report
+opens with a status line, and while it says the run is not finished with a group completed the
+consolidate skill spawns a fresh consolidator; nothing tells one when to stop (operator) — and an
+entry kept as written is promoted in place by reference, with no prose. Brief `design/build-plan.md`
+§M47; reviews `reviews/m47-consolidator-brief-review.md` (APPROVED, round 7) and
+`-build-review.md` (APPROVED, round 3), every nit applied; live runs in `research/m47-live-run.md`
+— the loop held in five stub passes, and the real run's 44 promotions by reference carried no
+prose, each read first, while keeping 22 contents a retyping consolidator had rewritten from
+instructions into observations, which is M48's cause. Its worktree is removed; its field reading
+is FINDINGS' §"Owed work" entry for M47 and M48 together, since the two ship in one release.
 
 ## M46 as built (moved out of FINDINGS 2026-12-27, once it landed through PR #53 as `397b58b`)
 

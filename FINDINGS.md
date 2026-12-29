@@ -56,30 +56,32 @@ One line each. **Rationale, measurements and rejected alternatives are in `desig
 
 ## Current state — resume here
 
-**M0–M46, M40-6, M41-1 and M41-2 are built, reviewed and landed**, the last through PR #53 as
-`397b58b`, and between M43 and M44 three fixes: the planner's allow rule with the escaped
-document name, through PR #41 as `ec8c844`; the Python 3.15 install (D36's `--python 3.14`),
-through PR #42 as `90d12ab`; and an instruction marker claimed by a rename, since two racing
-unlinks once both won on macOS, through PR #46 as `127795b`. Each milestone's record is in
+**M0–M48, M40-6, M41-1 and M41-2 are built, reviewed and landed**, M47 through PR #55 as
+`fdf2d37` and M48 in the pull request that releases `0.4.7` (2026-12-29), and between M43 and M44
+three fixes: the planner's allow rule with the escaped document name, through PR #41 as `ec8c844`;
+the Python 3.15 install (D36's `--python 3.14`), through PR #42 as `90d12ab`; and an instruction
+marker claimed by a rename, since two racing unlinks once both won on macOS, through PR #46 as
+`127795b`. Each milestone's record is in
 `FINDINGS-archive.md` — from M40 on, §"M<N> as built", and the first two fixes' in §"The planner's
 allow rule as built" and §"The Python 3.15 install fix as built" — and its brief in
 `design/build-plan.md`; the Warp evaluation's results are in `research/m40-evaluation.md` §4–§6.
 
-**Release.** `0.4.6` is released (tag `v0.4.6` on `1b9e40d`, 2026-12-28), a patch carrying M45,
-M46 and PRs #47 and #49–#52 (`FINDINGS-archive.md` §"M45 as built, and the bumps released with
-it" and §"M46 as built"). This checkout is at `1b9e40d` with `pyproject.toml` at `0.4.7.dev0`,
-**uncommitted**, to ride with the next pull request; its `.venv` is re-installed in place with
-`pip install -U --upgrade-strategy eager -e '.[dev]'`, which brought it to the release's pins
-(fastembed 0.10.0, `huggingface_hub` 2.8.0) and its unpinned dependencies to what a fresh build
-resolves, and `zikaron doctor` verifies the model cache under them. A minor bump
-means a `meta.schema_version` bump and nothing else (D36, `design/distribution.md` §3).
+**Release.** `0.4.7` is set by the pull request carrying M48 (operator, 2026-12-29), a patch
+carrying M47 and M48 — no schema version moves (`FINDINGS-archive.md` §"M48 as built" and §"M47 as
+built"); the operator merges it and tags `v0.4.7`. `0.4.6` is tagged on `1b9e40d`. **After the
+tag**: this checkout, held at `1b9e40d` until now, is brought level with `main` — its uncommitted
+edits are copies of what merged — moves to `0.4.8.dev0` uncommitted, and re-runs
+`.venv/bin/pip install -e . --no-deps`; then the five projects it runs are re-installed from it,
+since the consolidator's prompt and the promote tool changed, and each running session is
+restarted: a running one keeps its `zikaron-mcp` as loaded, and the new tool refuses the old
+prompt's `gist` and `content`. A minor bump means a `meta.schema_version` bump and nothing else
+(D36, `design/distribution.md` §3).
 
 **Owed, the operator's**: send `research/teammate-hook-feedback.md` to Anthropic through
-`/feedback`; and in LeibaTrader, Dividends, PythonPlayground and api-platform-interview, start a
-new session — a running one keeps its `zikaron-mcp` as loaded, whose `zikaron_knowledge_add` has
-no `regenerate` — and run `/zikaron-document-code` once, which re-registers each documented
-module with its `regenerate`. `~/Memory` is done: re-installed by the operator, and its
-`code-knowledge/harness-v1/simlab` re-registered with the field on 2026-12-28.
+`/feedback`; and in LeibaTrader, Dividends, PythonPlayground and api-platform-interview, in a new
+session after the re-install, run `/zikaron-document-code` once, which re-registers each documented
+module with its `regenerate`. `~/Memory`'s `code-knowledge/harness-v1/simlab` has it since
+2026-12-28.
 
 **M45's effect will not be measured in the field** (operator, 2026-12-28): the machine where a
 refresh stood in for regeneration no longer runs Zikaron — its harness moved off Claude Code to one
@@ -88,26 +90,12 @@ orchestrator, so `experiments/m45_refresh_callers.py` has no base rate to compar
 rests on its live run (`research/m45-live-run.md`).
 
 **Each milestone is brainstormed with the operator before its brief is written** (operator,
-2026-10-13), and chosen from §"Owed work". **M47 is built, reviewed and its PR open** (branch
-`m47-consolidator`): the consolidate skill spawns a fresh consolidator while the last reports the
-run unfinished, and an entry is promoted in place by reference, with no prose
-(`design/build-plan.md` §M47; `research/m47-live-run.md`). Nothing tells a consolidator when to
-stop (operator, 2026-12-29). **This checkout stays on `1b9e40d` until M48 lands** (operator), so the
-five projects it runs never consolidate under M47's promote.
-
-**Next: M48, after M47 merges** (operator, 2026-12-29). M47's live run found the cost its gist bar
-could not see: of the 44 entries promoted by reference, the same model retyping had rewritten the
-content of 22, mostly instructions turned into observations, and this run kept all 22 — keeping is
-now free and editing is not, so the rewriting step is gone. Operator's design: promotion by
-reference keeps the entry's own prose unless the consolidator passes **`updated_gist`** or
-**`updated_content`**, named so that it can see it may rewrite; the prompt has it apply the headline
-rule and the observation-not-order rule to every entry it promotes, and **pass an updated field
-only if it actually changes it** (*"we do not lose efficiency … when promotion is done verbatim"*).
-Proposed: a changed field makes a new record from it and the entry's other field, the entry retired
-pointing at it, as any change always has; gists were 6–10% of what `~/Memory`'s consolidators
-retyped. Measured by re-running the same snapshot,
-`~/ZikaronTesting/m47-memory-store-copy/memory.db` — keep it — against `a25ec294` (retyping) and
-`adb97c59` (M47) on gist verdicts and instructions left in content.
+2026-10-13), and chosen from §"Owed work". **Next: none chosen.** Settled by M47 and M48
+(operator, 2026-12-29): nothing tells a consolidator when to stop; a one-entry promotion keeps the
+entry's own prose unless the consolidator passes the half it changes; and promotion by reference
+stays though the re-run kept the content of all 21 reference entries it promoted alone — *"There
+is always some stochastism on how each consolidation works. Important that in this case it seems
+that it did more good than harm"* (`research/m48-live-run.md`).
 
 **Guards (D38, `design/guards.md`).** Installed with the memory store (`--components both`) in
 `~/Trading/LeibaTrader`, `~/Dividends`, `~/Memory`, `~/PythonPlayground` and
@@ -189,12 +177,19 @@ An owed item goes here the moment it is identified. The detail behind each is in
   the base rate before it was two such failures in two months. A failure of A19's test
   (`test_mcp_connection_integration.py`, its 3.5 s margin inside a spawned service's real 5 s
   budget) is that known exposure.
-- **M47's prediction, once M48 has landed and `~/Memory` is re-installed with both**: when
-  `~/Memory`'s store holds a `consolidate_run` event with `phase: 'planned'` and `n_groups` of 20 or
-  more, dated after that re-install, run `experiments/m47_consolidator_transcripts.py` over that
-  consolidation's transcripts and read them for `design/build-plan.md` §M47 §"How we will know it
-  worked" — its prediction, its refutations and its bar, with M48's measures beside them. If no
-  report in it opens `Run not finished`, the entry stays open for the skill's loop until one does.
+- **M47's and M48's field reading, once M48 has landed and `~/Memory` is re-installed with both**:
+  when `~/Memory`'s store holds a `consolidate_run` event with `phase: 'planned'` and `n_groups` of
+  20 or more, dated after that re-install, run `experiments/m47_consolidator_transcripts.py` over
+  that consolidation's transcripts. For the skill's loop, read `design/build-plan.md` §M47 §"How we
+  will know it worked": its prediction and its refutations, the one on an in-place call carrying
+  prose excepted. For promotion, read §M48's: the split by what was passed, where a half passed
+  unchanged or a call spelled with the old names sends the wording it implicates back to
+  memory-reviewer and refutes nothing; every kept stored half in context, one that was not going
+  to the operator; by reading, how many contents kept byte for byte carry an instruction,
+  reported; and the gist bar over every gist kept as its entry wrote it — more than one in five
+  carrying a verdict or an order reopens the required gist with the operator. The content bar is
+  the snapshot re-run's alone (`research/m48-live-run.md`). If no report opens `Run not finished`,
+  the entry stays open for the skill's loop until one does.
 - **A module named by its knowledge base** (`research/m45-live-run.md`, step 5): asked to bring
   `code-knowledge/mod` up to date, a session passed that name to `/zikaron-document-code`, whose
   argument is the module's directory, and the planner refused it before a retry with `mod`.

@@ -63,8 +63,9 @@ _MAX_ATTEMPTS = 2
 #: journal, and its callers pass their own timeout. A request timeout left at 1 s would cut that
 #: wait off first, misreporting a slow-but-successful (or a slow-but-honestly-`store_busy`)
 #: response as `AmbiguousMutationError` instead. Comfortably above the 5 s ceiling, with margin for
-#: scheduling jitter. The one call it does not cover is a knowledge write whose two transactions
-#: each wait nearly the whole budget and then both succeed.
+#: scheduling jitter. The two calls it does not cover each wait twice: a knowledge write whose two
+#: transactions each wait nearly the whole budget and then both succeed, and a `promote` that keeps
+#: one half of an entry, whose pool lease is taken before its transaction.
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 

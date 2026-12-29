@@ -25,14 +25,21 @@ authorized state *inside* the transaction when the caller gave prose, since it t
 sole absorbed row's stored prose is byte-identical to the arguments. So an in-place promotion
 spelled that way embeds a vector it then does not use: a few milliseconds on a manually-invoked,
 rare, unwaited call, in exchange for the form being decided once, from state that has been
-version-checked. Deciding it from a pre-transaction read would have been sound — a matching version
-implies unchanged prose — but it buys nothing and adds a disagreement between two reads that would
-have to be handled somewhere. A promotion by reference gives no prose, so it runs no preflight at
-all; its gist bounds are checked on the stored gist inside the transaction, after the version
-check.
+version-checked. A promotion by reference gives no prose, so it runs no preflight at all; its gist
+bounds are checked on the stored gist inside the transaction, after the version check.
+
+**A promotion that passes one half reads the entry before the transaction.** The record it writes
+is the half passed and the entry's own other half, and embedding that record must happen outside
+the write lock, so `compose` reads the entry's committed prose on a pool lease and prepares from
+it — but only when the version it read is the one the caller presents. The ladder cannot then
+authorize a call whose read did not match: a receipt exists only for a version its holder was
+shown, committed before the call, so the read saw that version or a later one, which rung 4
+refuses. A kept gist over its bound is held rather than raised, and raised at rung 6½: the read
+precedes authorization, and a refusal raised there would answer for any row of the store.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import aiosqlite
 
@@ -69,6 +76,8 @@ from zikaron.core.indexing.writes import PreparedIndex
 from zikaron.core.records import memory as records
 from zikaron.core.records.memory import Memory, Rewrite, Tier, log_event
 from zikaron.core.store import transactions
+from zikaron.core.store.deadline import Deadline
+from zikaron.core.store.pool import ReadPool
 
 
 def _authored(plan: ChunkPlan) -> AuthoredSize:
@@ -287,11 +296,89 @@ async def _apply_merge(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class HalfUpdate:
+    """What a one-entry `promote` changes when it passes some of the entry's prose but not all.
+
+    A `None` half is the entry's own; at least one half is given, or the call is by reference.
+    """
+
+    gist: str | None
+    content: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Composed:
+    """The record a one-half `promote` writes, built before its transaction from the entry it names.
+
+    At most one of the two is set. `prepared` is the record, ready to write; `refusal` is the
+    entry's own gist over a bound, kept for rung 6½. Neither is set when the read did not see the
+    presented version, which leaves the ladder to answer.
+    """
+
+    prepared: PreparedIndex | None
+    refusal: ZikaronError | None
+
+
+async def compose(
+    pool: ReadPool, *, update: HalfUpdate, absorbed: NamedRow, call: ConsolidationCall
+) -> Composed:
+    """Hold the halves passed to their bounds, then read the entry and prepare the record.
+
+    The halves passed are rung 1 and are checked before the store is read, so they answer alike
+    whatever it holds. The entry is read on a pool lease released before any writer is taken: a
+    read on the writer outside a transaction would see another task's uncommitted rows.
+
+    Raises:
+        ZikaronError: `BOUNDS` for a half passed empty or a gist passed over a bound;
+            `STORE_BUSY` for a read refused by contention; what `writes.prepare` raises for the
+            composed record.
+        LockWaitExpired: no pool connection came free within the budget.
+    """
+    if update.gist is not None:
+        chunking.check_present("gist", update.gist)
+        chunking.check_gist(
+            update.gist, encoder=call.index.encoder, gist_max_tokens=call.index.gist_max_tokens
+        )
+    if update.content is not None:
+        chunking.check_present("content", update.content)
+
+    async def read(connection: aiosqlite.Connection) -> Memory | None:
+        return await records.load(connection, absorbed.uuid)
+
+    budget = Deadline.budget()
+    async with pool.lease(budget) as connection:
+        entry = await transactions.in_one_transaction(
+            connection,
+            read,
+            failure=lambda error: (
+                ZikaronError(ErrorCode.STORE_BUSY, verb="promote")
+                if transactions.is_contention(error)
+                else None
+            ),
+            deadline=budget,
+        )
+    if entry is None or entry.version != absorbed.expected_version:
+        return Composed(prepared=None, refusal=None)
+    if update.gist is None:
+        try:
+            chunking.check_gist(
+                entry.gist, encoder=call.index.encoder, gist_max_tokens=call.index.gist_max_tokens
+            )
+        except ZikaronError as refusal:
+            return Composed(prepared=None, refusal=refusal)
+    rewrite = Rewrite(
+        gist=entry.gist if update.gist is None else update.gist,
+        content=entry.content if update.content is None else update.content,
+    )
+    return Composed(prepared=await writes.prepare(rewrite, index=call.index), refusal=None)
+
+
 async def promote(
     db: aiosqlite.Connection,
     *,
     group_id: str,
-    rewrite: Rewrite | None,
+    rewrite: Rewrite | Composed | None,
     absorb: Sequence[NamedRow],
     call: ConsolidationCall,
 ) -> PromoteOutcome:
@@ -299,11 +386,12 @@ async def promote(
 
     **Which form runs is determined by the payload, not guessed.** No `rewrite` — the caller passed
     neither gist nor content, and rung 1 has held it to one `absorb` row — lifts that row in place
-    by reference. Exactly one `absorb` row whose stored gist and content are byte-identical to the
-    arguments lifts it in place too, the same form spelled the old way. Anything else inserts a new
-    long-term record and retires every absorbed row with `superseded_by` set to the new uuid. The
-    version bumps in every form — invariant 8 makes a tier flip a real mutation, because a primary
-    agent may be amending the row concurrently.
+    by reference. A `Composed` one, for one row, is the record `compose` built from the half passed
+    and the entry's own other half. Exactly one `absorb` row whose stored gist and content are
+    byte-identical to the prose to write lifts it in place too, whichever spelling gave it.
+    Anything else inserts a new long-term record and retires every absorbed row with
+    `superseded_by` set to the new uuid. The version bumps in every form — invariant 8 makes a tier
+    flip a real mutation, because a primary agent may be amending the row concurrently.
 
     Event cardinality differs between the forms and is fixed rather than left to this
     implementation. `new_row` emits one `created` event plus one `absorbed` event per absorbed row.
@@ -314,21 +402,43 @@ async def promote(
         `Promoted` with the long-term record's uuid and version, or `GroupConflict`.
 
     Raises:
-        ZikaronError: as `merge`, minus `BAD_MERGE_TARGET` — this verb names no target; and, by
-            reference, `BOUNDS` when `absorb` names more than one row, or when the stored gist is
-            over either gist bound — the latter the ladder's last rung, after the version check,
-            since only the stored row can answer it.
+        ZikaronError: as `merge`, minus `BAD_MERGE_TARGET` — this verb names no target; and,
+            without both halves, `BOUNDS` when `absorb` names more than one row, or when the
+            entry's own gist kept is over either gist bound — the latter the ladder's last rung,
+            after the receipt, since a refusal before authorization would answer for any row.
+        ValueError: a `Composed` call the ladder authorized with nothing prepared and no refusal
+            held — which `compose`'s version gate makes unreachable.
     """
-    if rewrite is None and len(absorb) > 1:
-        # Flipping one row would still disposition every member named, leaving the others recorded
-        # as promoted while they stay in the journal — so the bound is the verb's own as well.
+    if not isinstance(rewrite, Rewrite) and len(absorb) > 1:
+        # Keeping one row's own prose would still disposition every member named, leaving the
+        # others recorded as promoted while they stay in the journal — so the bound is the verb's.
         raise ZikaronError(
             ErrorCode.BOUNDS,
             field="absorb",
-            limit="one row when gist and content are omitted",
+            limit="one row unless gist and content are both given",
             actual=len(absorb),
         )
     named = NamedRows(absorb=tuple(absorb))
+    if isinstance(rewrite, Composed):
+        composed = rewrite
+
+        async def kept_half(connection: aiosqlite.Connection) -> PromoteOutcome:
+            authorized = await authorization.authorize(
+                connection, group_id=group_id, named=named, call=call, verb="promote"
+            )
+            if isinstance(authorized, GroupConflict):
+                return authorized
+            if composed.refusal is not None:
+                raise composed.refusal
+            if composed.prepared is None:
+                raise ValueError("promote authorized a composed call with nothing prepared")
+            if _is_in_place(authorized, rewrite=composed.prepared.rewrite):
+                return await _apply_in_place_promote(connection, authorized=authorized, call=call)
+            return await _apply_new_row_promote(
+                connection, authorized=authorized, prepared=composed.prepared, call=call
+            )
+
+        return await transactions.in_one_transaction(db, kept_half, failure=_failure_map("promote"))
     if rewrite is None:
 
         async def by_reference(connection: aiosqlite.Connection) -> PromoteOutcome:

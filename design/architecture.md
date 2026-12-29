@@ -1794,20 +1794,36 @@ zikaron_memory_merge(group_id, target: {uuid, expected_version}, gist, content,
      `version_conflict`, since retiring bumps the version. `absorb` rows must all be members, i.e.
      journal entries delivered in this group and not yet dispositioned.
 
-zikaron_memory_promote(group_id, absorb: [{uuid, expected_version}, ...], gist?, content?)
+zikaron_memory_promote(group_id, absorb: [{uuid, expected_version}, ...],
+                       updated_gist?, updated_content?)
   -> {uuid, version, remaining_uuids: [...], group_complete: bool}
    | {conflict: true, current: [CONFLICT_RECORD, ...], remaining_uuids: [...]}
-     Create a long-term record from part or all of a group. Two forms, and which one runs is
-     determined by the payload, not guessed. **In place**: flip one `absorb` row's tier, version
-     still bumping, spelled one of two ways — by reference, `gist` and `content` both omitted (or
-     both `null`) with exactly one `absorb` row; or with exactly one `absorb` row whose stored gist
-     and content are byte-identical to the arguments. **New row** otherwise: insert a new long-term
-     record and retire every `absorb` row with superseded_by = the new uuid. `gist` and `content`
-     come together or not at all: one without the other, or both omitted with two or more `absorb`
-     rows, is `bounds` at rung 1; both omitted with an empty `absorb` is `not_in_group`, as every
-     empty `absorb` is. By reference the call carries no prose, so what proves the consolidator read
-     the entry is the prompt's to ask for — the ladder proves only that the entry was served to it
-     at that version, the same evidence `discard` rests on.
+     Create a long-term record from part or all of a group. The tool's `updated_gist` and
+     `updated_content` are the wire's `gist` and `content`, a `null` half meaning the entry's own;
+     the tool refuses a call naming `gist` or `content` before any request is sent, so a prompt
+     older than the rename cannot have its text dropped into a by-reference call. Two forms, and
+     which one runs is determined by the payload, not guessed. **In place**: flip one `absorb` row's
+     tier, version still bumping — by reference, both halves omitted (or both `null`) with exactly
+     one `absorb` row; or with exactly one `absorb` row whose stored gist and content are
+     byte-identical to the record the call would write. **New row** otherwise: insert a new
+     long-term record and retire every `absorb` row with superseded_by = the new uuid. With exactly
+     one `absorb` row a half not given is the entry's own, so one half given makes a record of it
+     and the entry's other half, which the service composes (below). With two or more rows both
+     halves are required: one or neither is `bounds` at rung 1. An empty `absorb` is
+     `not_in_group`, with or without a half, as every empty `absorb` is. A kept half carries no
+     prose, so what proves the consolidator read it is the prompt's to ask for — the ladder proves
+     only that the entry was served to it at that version, the same evidence `discard` rests on.
+     **The composed record is built before the transaction, from a read the ladder then confirms.**
+     The halves given are held to their bounds first, independent of the store. The service then
+     reads the entry's committed gist, content and version on a pool lease released before the
+     writer is taken, and only if the version read is the one the call presents composes the record
+     and prepares it — chunks and vectors — outside the transaction, as every new record is. Any
+     other read prepares nothing, and the ladder answers it. The ladder cannot authorize a call
+     whose read did not match: a receipt exists only for a version its holder was shown, committed
+     before it called, so the read saw that version or a later one — a later one is rung 4's
+     conflict, and one never shown is rung 5's. A call authorized with neither a preparation nor a
+     held refusal raises. The lease's wait budget is its own, ahead of the transaction's, as a
+     knowledge write's two are, so an exhausted pool answers `store_busy`.
      **Event cardinality differs between the forms, and is fixed rather than left to the
      implementation.** `new_row` emits one `role:'created'` event plus one `role:'absorbed'` event
      per absorbed row. `in_place` emits **exactly one** event, `role:'flipped'`, `form:'in_place'`,
@@ -1821,17 +1837,18 @@ zikaron_memory_promote(group_id, absorb: [{uuid, expected_version}, ...], gist?,
      the store does not contain. The `created` row of a `new_row` promotion is the opposite case and
      takes its four from the preflight that actually cut its chunks, exactly as `remember` does.
      The gist bounds — `GIST_MAX_CHARACTERS` and `gist_max_tokens` — are checked on the
-     **arguments** when there are arguments, because bounds is rung 1 and deciding the form requires
-     reading the absorbed row's stored prose — which is rung 2 work. By reference there are none, so
-     the **stored** gist is held to both as the ladder's last rung, after the version check and
-     immediately before the flip, answering `bounds` with the limit it applied; the refusal rolls
-     back with everything else, so the receipt survives. A store whose `gist_max_tokens` was lowered
-     below an existing gist therefore refuses to promote that row in place, in either spelling,
-     until the consolidator authors a shorter gist, which is the `new_row` form; that is the same
-     rule §Bounds already states for `amend` and not a second one. By reference the call prepares no
-     index and embeds nothing, and its first encoder use — the stored gist's token count — falls
-     inside the transaction, so the handler waits for the model's load before taking the writer, as
-     `next_group` does.
+     **arguments** when a gist is given, because bounds is rung 1 and deciding the form requires
+     reading the absorbed row's stored prose — which is rung 2 work. When the entry's own gist is
+     kept — by reference, or beside an `updated_content` — the **stored** gist is held to both as the
+     ladder's last rung, after the receipt, answering `bounds` with the limit it applied; a composed
+     call's preparation holds that refusal rather than raising it, since the read precedes
+     authorization and a refusal there would answer for any row of the store. The refusal rolls back
+     with everything else, so the receipt survives. A store whose `gist_max_tokens` was lowered
+     below an existing gist therefore refuses to keep that gist, until the consolidator authors a
+     shorter one, which is the `new_row` form; that is the same rule §Bounds already states for
+     `amend` and not a second one. By reference the call prepares no index and embeds nothing, and
+     its first encoder use — the stored gist's token count — falls inside the transaction, so the
+     handler waits for the model's load before taking the writer, as `next_group` does.
 
 zikaron_memory_discard(group_id, absorb: [{uuid, expected_version}, ...], reason: str)
   -> {retired: int, remaining_uuids: [...], group_complete: bool}
@@ -2321,9 +2338,10 @@ late answers `bounds`, an exhausted pool included. A deadline already past is no
    the store and so cannot be checked here; it follows from rung 2 once the list is known to be distinct,
    since every element must be a member of that group. The **minimum** of 1 row is `not_in_group` at rung 2
    rather than `bounds`, which the error table states directly and this ladder does not re-decide.
-   `promote`'s `gist` and `content` are bounded here too: one without the other is `bounds` naming the
-   missing field, and both omitted with two or more `absorb` rows is `bounds` on `absorb`; both omitted with
-   one row is the by-reference form, whose gist bounds wait for rung 6½.
+   `promote`'s `gist` and `content` are bounded here too: with two or more `absorb` rows one without the
+   other is `bounds` naming the missing field, and both omitted is `bounds` on `absorb`. With one row a
+   half given is held to its bounds here, whatever the store holds, and a half not given is the entry's
+   own, whose gist bounds wait for rung 6½.
 2. **Run and group authorization**, entirely from the persisted consolidation tables:
    the `group_id` exists (`group_unknown`); its run belongs to the calling **`(session_id, pid)` owner** —
    the pair, never the session alone, because since 2026-08-01 every client of one kiro session shares a
@@ -2348,9 +2366,10 @@ late answers `bounds`, an exhausted pool included. A deadline already past is no
 6. **State legality** — target still `tier='long_term' AND active=1` (`bad_merge_target`); every `absorb` row
    still `tier='journal' AND active=1` (`not_in_group`); `bad_supersession`.
 
-   **6½. The stored gist's bounds**, for `promote` by reference alone — `bounds`, naming the limit it
-   applied. Last, because only the stored row can answer it: no other rung's answer depends on the
-   spelling, and the count is disclosed only to a caller whose receipt passed.
+   **6½. The stored gist's bounds**, for a `promote` that keeps the entry's own gist — by reference,
+   or beside an `updated_content` — `bounds`, naming the limit it applied. Last, because only the
+   stored row can answer it: no other rung's answer depends on the form, and the count is disclosed
+   only to a caller whose receipt passed.
 7. **Mutate**, in one transaction.
 
 **Rung 6's absorb check has exactly one producer, and round 10 found it had no error.** The condition is
@@ -2425,7 +2444,7 @@ behaviour. Every such distinction gets its own code, or a declared field with a 
 | −32002 | `no_read_receipt` | no receipt for `(session_id, client_kind, memory_uuid, version)` (invariant 9) | `{uuids, hint:'re-read it through fetch or next_group'}` — **logs an event per uuid**. One hint for both modes, each of which has exactly one of those two verbs |
 | −32003 | `inactive_row` | `amend` or `retire` of a row that is already `active=0` | `{uuid, state}` with `state ∈ superseded \| retired` — the two `active=0` members of the tool surface's `live \| superseded \| retired` vocabulary (§"MCP tool surface"). Never `live`: this code fires only on a row already `active=0`, and `live` means `active=1`, so a raise site that produced it would itself be the bug this payload exists to catch |
 | −32004 | `bad_supersession` | self-edge, cycle, target retired-outright, edge already set, or depth cap hit | `{uuid, target, reason}` |
-| −32005 | `bounds` | gist over `gist_max_tokens`, empty gist or content, `limit` or list size out of range, a `promote` given one of `gist` and `content` without the other or neither with two or more `absorb` rows, and — by reference, decided at the consolidator ladder's rung 6½ — a stored gist over either gist bound — and, on the `knowledge_*` methods, a blank knowledge-base name, a `knowledge_add` `path` that is absent, is not a directory, or is degenerate (`knowledge-index.md` §8.6), a `knowledge_add` `max_file_bytes` outside the range configuration declares, or a `knowledge_add` `regenerate` that is empty, whitespace only or over 500 code points. Those four reuse this code rather than minting their own because this is the rejection of a *parameter value*, decided with no store state consulted: the root check reads the filesystem, but nothing about its answer depends on what any corpus holds, and the remedy for all four is the same call with a different value for the field `data` names. **The size cap is the one worth naming explicitly**, since its range comes from the configuration schema and `bad_config` is therefore the easy mistake — that code means a *stored or configured* value is unusable and points at a file to fix, which is the wrong place to send a caller that typed a number | `{field, limit, actual}` |
+| −32005 | `bounds` | gist over `gist_max_tokens`, empty gist or content, `limit` or list size out of range, a `promote` given one of `gist` and `content` without the other, or neither, with two or more `absorb` rows, and — decided at the consolidator ladder's rung 6½ — an entry's own gist, kept by a one-row `promote`, over either gist bound — and, on the `knowledge_*` methods, a blank knowledge-base name, a `knowledge_add` `path` that is absent, is not a directory, or is degenerate (`knowledge-index.md` §8.6), a `knowledge_add` `max_file_bytes` outside the range configuration declares, or a `knowledge_add` `regenerate` that is empty, whitespace only or over 500 code points. Those four reuse this code rather than minting their own because this is the rejection of a *parameter value*, decided with no store state consulted: the root check reads the filesystem, but nothing about its answer depends on what any corpus holds, and the remedy for all four is the same call with a different value for the field `data` names. **The size cap is the one worth naming explicitly**, since its range comes from the configuration schema and `bad_config` is therefore the easy mistake — that code means a *stored or configured* value is unusable and points at a file to fix, which is the wrong place to send a caller that typed a number | `{field, limit, actual}` |
 | −32010 | `group_unknown` | `group_id` not in the store | `{group_id}` |
 | −32011 | `group_expired` | its run is `expired`/`abandoned`/`taken_over`, belongs to a different `(session_id, pid)` owner, or is `active` with `expires_at < now` | `{group_id, run_status, expires_at, effective_status}` — `run_status` is the **stored** status and `effective_status` is `'expired'` whenever the lease has passed. The call writes no status; only `plan_groups` does. Recovery is `next_group`, which replans an effectively-expired run for **any** caller including its owner — and which answers `{busy: true}` when another worker has taken the store over, since a displaced worker must stop rather than replan against a live holder |
 | −32012 | `group_complete` | every member already dispositioned | `{group_id}` |
