@@ -41,7 +41,7 @@ dependencies = [
     # `zikaron-mcp` only. Deliberately not stdlib-only, unlike `zikaron-hook` — see
     # coding-standards.md §6 for the cost-model reasoning (once per agent spawn, not once per
     # message) and architecture.md §Components for the measured import cost.
-    "fastmcp==4.2.11",
+    "fastmcp==4.2.12",
 ]
 
 # Absent until now, which is why the PyPI page M30 will publish would have rendered blank. The
